@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay, directionsUrl } from "./api";
 import { BrandMark } from "./App";
+import { LocationPicker } from "./LocationPicker";
 
 // ── cart (per brand + branch, in localStorage) ────────────────────────────────
 
@@ -191,13 +192,13 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
     let alive = true;
     setQuoting(true);
     const t = setTimeout(() => {
-      api.quote(store.slug, branch.slug, { mode, items })
+      api.quote(store.slug, branch.slug, { mode, items, lat: profile.lat, lng: profile.lng })
         .then(q => alive && setQuote(q))
         .catch(err => alive && setError(err.message))
         .finally(() => alive && setQuoting(false));
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [store.slug, branch.slug, mode, items]);
+  }, [store.slug, branch.slug, mode, items, profile.lat, profile.lng]);
 
   const needsAddress = mode === "delivery";
   const detailsOk = profile.name.trim() && (!needsAddress || profile.address.trim().length >= 8);
@@ -364,6 +365,15 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
                 <input value={profile.landmark} onChange={set("landmark")} maxLength={120} />
               </label>
             </>
+          )}
+          {needsAddress && (addressId === NEW_ADDRESS || profile.lat == null) && (
+            <LocationPicker
+              value={profile.lat != null ? { lat: profile.lat, lng: profile.lng } : null}
+              shop={menu.branch.location}
+              distanceKm={quote?.distanceKm}
+              radiusKm={menu.branch.delivery?.radiusKm}
+              onChange={({ lat, lng }) => setProfile(p => ({ ...p, lat, lng }))}
+            />
           )}
         </section>
 

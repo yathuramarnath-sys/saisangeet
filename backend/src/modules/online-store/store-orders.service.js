@@ -22,6 +22,7 @@ const {
 } = require("../online-orders/online-orders.repository");
 const { isDatabaseEnabled } = require("../../db/database-mode");
 const { getStoreSettings, isOpenAt, effectivePayment } = require("./online-store.service");
+const { distanceKm: distanceBetween } = require("./location.service");
 const { rememberFromOrder } = require("./store-customers.service");
 
 const HIDDEN_STATUSES = new Set(["hidden", "draft", "inactive", "archived", "disabled"]);
@@ -203,9 +204,24 @@ async function quoteCart(branchSlug, cart = {}) {
   tax      = round2(tax);
 
   let deliveryFee = 0;
+  let distanceKm  = null;
   if (mode === "delivery") {
     const free = settings.delivery.freeAbove > 0 && subtotal >= settings.delivery.freeAbove;
     deliveryFee = free ? 0 : round2(settings.delivery.charge);
+
+    // Radius check: straight-line distance from the shop pin to the customer's pin
+    const radius = settings.delivery.radiusKm;
+    const drop   = toPoint(cart.lat, cart.lng);
+    if (settings.location && radius > 0) {
+      if (!drop) {
+        errors.push("Pin your delivery location so we can check the distance.");
+      } else {
+        distanceKm = Math.round(distanceBetween(settings.location, drop) * 10) / 10;
+        if (distanceKm > radius) {
+          errors.push(`We deliver within ${radius} km. Your location is ${distanceKm} km away — choose Pickup instead.`);
+        }
+      }
+    }
   }
   if (settings.minOrder > 0 && subtotal < settings.minOrder) {
     errors.push(`Minimum order is ₹${settings.minOrder}. Add ₹${round2(settings.minOrder - subtotal)} more.`);
@@ -215,9 +231,17 @@ async function quoteCart(branchSlug, cart = {}) {
   return {
     canOrder: errors.length === 0,
     errors: [...new Set(errors)],
-    mode, lines, subtotal, packing, tax, deliveryFee, total,
+    mode, lines, subtotal, packing, tax, deliveryFee, total, distanceKm,
     etaMins: mode === "delivery" ? settings.delivery.etaMins : settings.pickup.prepMins,
   };
+}
+
+/** Valid { lat, lng } from loose input, else null. */
+function toPoint(lat, lng) {
+  const a = Number(lat), b = Number(lng);
+  if (lat === null || lng === null || lat === undefined || lng === undefined) return null;
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0)
+    ? { lat: a, lng: b } : null;
 }
 
 // ── Place order ───────────────────────────────────────────────────────────────
@@ -305,6 +329,7 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
       tax:           quote.tax,
       deliveryFee:   quote.deliveryFee,
       location:      quote.mode === "delivery" && c.lat !== null && c.lng !== null ? { lat: c.lat, lng: c.lng } : null,
+      distanceKm:    quote.mode === "delivery" ? quote.distanceKm : null,
       customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
     },
   });
