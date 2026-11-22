@@ -1,0 +1,378 @@
+/**
+ * online-store.routes.js
+ *
+ * PRIVATE (JWT, mounted at /online-store):
+ *   GET    /                  — settings + store links + domain status
+ *   PUT    /                  — save settings (enabled, whatsapp mode, per-outlet)
+ *   PUT    /slug              — change brand name → <slug>.dinexpos.in
+ *   POST   /subdomain/activate — (re)provision <slug>.dinexpos.in on Cloudflare + Vercel
+ *   POST   /domain            — connect a custom domain { domain }
+ *   POST   /domain/verify     — re-check DNS + SSL for the custom domain
+ *   DELETE /domain            — disconnect the custom domain
+ *
+ * PUBLIC (no JWT, mounted at /public/store):
+ *   GET    /resolve?host=               — hostname (or ?slug=) → brand + enabled branches
+ *   POST   /otp/send · /otp/verify      — customer phone login → customer token
+ *   GET    /:slug/:branch/menu          — branch menu with timings / sold out
+ *   POST   /:slug/:branch/quote         — server-side cart pricing
+ *   POST   /:slug/:branch/orders        — place order (customer token) → POS Online Orders
+ *   GET    /:slug/orders/:id            — track one order (customer token, own orders only)
+ *   GET    /:slug/me/orders             — order history (customer token)
+ *   GET    /:slug/me · PUT /:slug/me    — saved name, addresses, usual notes + usual items
+ *   POST   /:slug/payments/verify       — Razorpay Checkout success → verify → order to POS
+ *   POST   /razorpay/webhook            — Razorpay payment.captured / order.paid (backup to verify)
+ */
+
+const express = require("express");
+const { requireAuth }       = require("../../middleware/require-auth");
+const { requirePermission } = require("../../middleware/require-permission");
+const { asyncHandler }      = require("../../utils/async-handler");
+const { runWithTenant }     = require("../../data/tenant-context");
+const { env }               = require("../../config/env");
+const { getOwnerSetupData } = require("../../data/owner-setup-store");
+const {
+  getSubdomain,
+  saveSubdomain,
+  resolveSubdomain,
+} = require("../billing/billing.service");
+const {
+  getStoreSettings,
+  saveStoreSettings,
+  getPublicStore,
+  onlinePaymentsReady,
+} = require("./online-store.service");
+const domains = require("./domains.service");
+const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
+const {
+  getBranchMenu,
+  quoteCart,
+  placeOrder,
+  getCustomerOrder,
+  listCustomerOrders,
+} = require("./store-orders.service");
+const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
+const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
+const { prepareOrder } = require("./store-orders.service");
+const payments = require("./store-payments.service");
+const {
+  saveStoreDomain,
+  deleteStoreDomain,
+  getStoreDomain,
+  getStoreDomainForTenant,
+} = require("../../db/store-domains.repository");
+
+const onlineStoreRouter = express.Router();   // private (JWT)
+const storePublicRouter = express.Router();   // public
+
+const canManage = requirePermission("business.manage");
+
+function badRequest(res, err) {
+  return res.status(400).json({ message: err.message || String(err) });
+}
+
+/** Everything the Owner Web "Online Store" page needs in one response. */
+async function buildOverview(tenantId) {
+  const settings = getStoreSettings();
+  const { subdomain } = await getSubdomain(tenantId).catch(() => ({ subdomain: null }));
+  const custom = await getStoreDomainForTenant(tenantId).catch(() => null);
+
+  const baseHost = custom?.status === "active"
+    ? custom.domain
+    : subdomain ? `${subdomain}.${env.storeBaseDomain}` : null;
+  const baseUrl  = baseHost ? `https://${baseHost}` : null;
+
+  const outlets = (getOwnerSetupData().outlets || [])
+    .filter(o => o.isActive !== false)
+    .map(o => ({ id: o.id, name: o.name, city: o.city || "" }));
+
+  return {
+    settings,
+    outlets,
+    slug:         subdomain,
+    platoUrl:     subdomain ? `https://${subdomain}.${env.storeBaseDomain}` : null,
+    storeUrl:     baseUrl,
+    branchUrls:   Object.fromEntries(
+      Object.entries(settings.outlets).map(([id, s]) => [id, baseUrl ? `${baseUrl}/${s.slug}` : null])
+    ),
+    customDomain: custom
+      ? { domain: custom.domain, status: custom.status, records: custom.detail?.records || domains.dnsInstructions(custom.domain) }
+      : null,
+    autoDomains:  domains.vercelConfigured(),   // false → links work once DNS is set up by Plato
+    payments: {
+      ready:         onlinePaymentsReady(),
+      linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Private
+// ─────────────────────────────────────────────────────────────────────────────
+
+onlineStoreRouter.get("/", requireAuth, asyncHandler(async (req, res) => {
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
+onlineStoreRouter.put("/", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const wasEnabled = getStoreSettings().enabled;
+  try {
+    saveStoreSettings(req.body || {});
+  } catch (err) {
+    return badRequest(res, err);
+  }
+
+  // First time the store is switched on → make <slug>.dinexpos.in live
+  if (!wasEnabled && getStoreSettings().enabled) {
+    const { subdomain } = await getSubdomain(req.user.tenantId).catch(() => ({}));
+    if (subdomain) {
+      domains.activatePlatoSubdomain(subdomain)
+        .catch(err => console.error("[online-store] subdomain activate failed:", err.message));
+    }
+  }
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
+onlineStoreRouter.put("/slug", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const tenantId = req.user.tenantId;
+  const { subdomain: oldSlug } = await getSubdomain(tenantId).catch(() => ({}));
+  let slug;
+  try {
+    slug = await saveSubdomain(tenantId, req.body?.slug);
+  } catch (err) {
+    return badRequest(res, err);
+  }
+
+  if (slug !== oldSlug) {
+    if (oldSlug) domains.removeProjectDomain(`${oldSlug}.${env.storeBaseDomain}`);
+    if (getStoreSettings().enabled) {
+      await domains.activatePlatoSubdomain(slug)
+        .catch(err => console.error("[online-store] subdomain activate failed:", err.message));
+    }
+  }
+  res.json(await buildOverview(tenantId));
+}));
+
+onlineStoreRouter.post("/subdomain/activate", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const { subdomain } = await getSubdomain(req.user.tenantId).catch(() => ({}));
+  if (!subdomain) return res.status(400).json({ message: "Set your store name first." });
+  try {
+    const result = await domains.activatePlatoSubdomain(subdomain);
+    res.json({ ...result, overview: await buildOverview(req.user.tenantId) });
+  } catch (err) {
+    res.status(502).json({ message: err.message });
+  }
+}));
+
+onlineStoreRouter.post("/domain", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const tenantId = req.user.tenantId;
+  let hostname;
+  try {
+    hostname = domains.normalizeHostname(req.body?.domain);
+    const owner = await getStoreDomain(hostname);
+    if (owner && owner.tenantId !== tenantId) {
+      throw new Error(`${hostname} is already connected to another restaurant.`);
+    }
+  } catch (err) {
+    return badRequest(res, err);
+  }
+
+  const previous = await getStoreDomainForTenant(tenantId);
+  try {
+    const result = await domains.addCustomDomain(hostname);
+    await saveStoreDomain(tenantId, hostname, result.active ? "active" : "pending", { records: result.records });
+    if (previous && previous.domain !== hostname) domains.removeProjectDomain(previous.domain);
+  } catch (err) {
+    return res.status(502).json({ message: err.message });
+  }
+  res.json(await buildOverview(tenantId));
+}));
+
+onlineStoreRouter.post("/domain/verify", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const tenantId = req.user.tenantId;
+  const custom   = await getStoreDomainForTenant(tenantId);
+  if (!custom) return res.status(404).json({ message: "No custom domain connected." });
+
+  try {
+    const result = await domains.verifyCustomDomain(custom.domain);
+    await saveStoreDomain(tenantId, custom.domain, result.active ? "active" : "pending", {
+      records:       result.records,
+      misconfigured: result.misconfigured,
+      checkedAt:     new Date().toISOString(),
+    });
+  } catch (err) {
+    return res.status(502).json({ message: err.message });
+  }
+  res.json(await buildOverview(tenantId));
+}));
+
+onlineStoreRouter.delete("/domain", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const removed = await deleteStoreDomain(req.user.tenantId);
+  if (removed) domains.removeProjectDomain(removed);
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Public
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** hostname or slug → { tenantId, slug, restaurantName } | null */
+async function resolveStoreTenant({ host, slug }) {
+  const hostname = String(host || "").toLowerCase().split(":")[0];
+  const suffix   = `.${env.storeBaseDomain}`;
+
+  if (!slug && hostname.endsWith(suffix)) {
+    slug = hostname.slice(0, -suffix.length);
+  }
+  if (slug) {
+    const r = await resolveSubdomain(String(slug).toLowerCase()).catch(() => null);
+    return r ? { tenantId: r.tenantId, slug: String(slug).toLowerCase(), restaurantName: r.restaurantName } : null;
+  }
+  if (hostname) {
+    const custom = await getStoreDomain(hostname).catch(() => null);
+    if (!custom) return null;
+    const { subdomain, restaurantName } = await getSubdomain(custom.tenantId).catch(() => ({}));
+    return { tenantId: custom.tenantId, slug: subdomain, restaurantName };
+  }
+  return null;
+}
+
+storePublicRouter.get("/resolve", asyncHandler(async (req, res) => {
+  const found = await resolveStoreTenant({ host: req.query.host, slug: req.query.slug });
+  if (!found) return res.status(404).json({ message: "Store not found" });
+
+  const store = await runWithTenant(found.tenantId, () => getPublicStore(found.slug, found.restaurantName));
+  if (!store) return res.status(404).json({ message: "This restaurant is not taking online orders right now." });
+
+  res.set("Cache-Control", "public, max-age=30");
+  res.json(store);
+}));
+
+// ── Customer login ────────────────────────────────────────────────────────────
+
+storePublicRouter.post("/otp/send", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(await sendOtp(req.body?.phone));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+storePublicRouter.post("/otp/verify", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(verifyOtp(req.body?.phone, req.body?.code));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+// ── Brand-scoped routes: resolve :slug → tenant once ──────────────────────────
+
+/** Middleware: :slug → req.storeTenant ({ tenantId, slug, restaurantName }) or 404 */
+const withStore = asyncHandler(async (req, res, next) => {
+  const found = await resolveStoreTenant({ slug: req.params.slug });
+  if (!found) return res.status(404).json({ message: "Store not found" });
+  req.storeTenant = found;
+  next();
+});
+
+storePublicRouter.get("/:slug/orders/:id", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const order = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, req.params.id, req.customer.phone));
+  if (!order) return res.status(404).json({ message: "Order not found" });
+  res.json(order);
+}));
+
+storePublicRouter.get("/:slug/me/orders", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  res.json(await runWithTenant(tenantId, () => listCustomerOrders(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.get("/:slug/me", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  res.json(await runWithTenant(tenantId, () => getCustomerProfile(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.put("/:slug/me", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  await runWithTenant(tenantId, () => updateCustomerProfile(tenantId, req.customer.phone, req.body || {}));
+  res.json(await runWithTenant(tenantId, () => getCustomerProfile(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.get("/:slug/:branch/menu", withStore, asyncHandler(async (req, res) => {
+  const menu = await runWithTenant(req.storeTenant.tenantId, () => getBranchMenu(req.params.branch));
+  if (!menu) return res.status(404).json({ message: "This branch is not taking online orders." });
+  res.set("Cache-Control", "public, max-age=20");
+  res.json(menu);
+}));
+
+storePublicRouter.post("/:slug/:branch/quote", storeOrderLimiter, withStore, asyncHandler(async (req, res) => {
+  res.json(await runWithTenant(req.storeTenant.tenantId, () => quoteCart(req.params.branch, req.body || {})));
+}));
+
+storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId, restaurantName } = req.storeTenant;
+  const body = req.body || {};
+
+  // Online payment: nothing reaches the POS until Razorpay confirms the payment
+  if (body.payment === "online") {
+    const prepared = await runWithTenant(tenantId, () => prepareOrder(tenantId, req.params.branch, req.customer.phone, body));
+    if (prepared.errors) return res.status(400).json({ message: prepared.errors[0], errors: prepared.errors });
+    try {
+      const storeName = await runWithTenant(tenantId, () => getOwnerSetupData().businessProfile?.tradeName) || restaurantName;
+      return res.status(202).json({ payment: await payments.createPayment(tenantId, prepared.draft, storeName) });
+    } catch (err) {
+      console.error("[store-pay] create failed:", err.message);
+      return res.status(502).json({ message: "Could not start online payment. Please try again or choose cash." });
+    }
+  }
+
+  const result = await runWithTenant(tenantId, () =>
+    placeOrder(tenantId, req.params.branch, req.customer.phone, body)
+  );
+  if (result.errors) return res.status(400).json({ message: result.errors[0], errors: result.errors });
+
+  const io = req.app.locals.io;
+  if (io) {
+    io.to(`outlet:${tenantId}:${result.outletId}`).emit("online:order:new", {
+      order: result.order,
+      outletId: result.outletId,
+    });
+  }
+  console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
+  const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
+  res.status(201).json(view);
+}));
+
+storePublicRouter.post("/:slug/payments/verify", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const b = req.body || {};
+  if (!payments.verifyCheckoutSignature(b)) {
+    return res.status(400).json({ message: "Payment could not be verified. If money was deducted it will be refunded automatically." });
+  }
+  const result = await payments.finalizePaid({
+    rzpOrderId: b.razorpay_order_id, rzpPaymentId: b.razorpay_payment_id, io: req.app.locals.io,
+  });
+  if (result.status === "failed") return res.status(400).json({ message: "Payment was not completed." });
+  if (result.tenantId !== tenantId || result.phone !== req.customer.phone) return res.status(404).json({ message: "Order not found" });
+  if (!result.onlineOrderId) return res.status(202).json({ pending: true });
+
+  const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.onlineOrderId, req.customer.phone));
+  res.status(201).json(view);
+}));
+
+storePublicRouter.post("/razorpay/webhook", asyncHandler(async (req, res) => {
+  if (!payments.verifyWebhookSignature(req.rawBody || Buffer.from(""), req.headers["x-razorpay-signature"])) {
+    return res.status(400).json({ message: "Invalid signature" });
+  }
+  const event   = req.body?.event;
+  const payment = req.body?.payload?.payment?.entity;
+  if ((event === "payment.captured" || event === "order.paid") && payment?.order_id) {
+    const result = await payments.finalizePaid({
+      rzpOrderId: payment.order_id, rzpPaymentId: payment.id, io: req.app.locals.io,
+    }).catch(err => ({ status: "error", reason: err.message }));
+    console.log(`[store-pay] webhook ${event} | ${payment.id} | ${result.status}`);
+  }
+  res.json({ ok: true });   // always 200 for valid signatures, so Razorpay doesn't retry forever
+}));
+
+module.exports = { onlineStoreRouter, storePublicRouter, resolveStoreTenant };

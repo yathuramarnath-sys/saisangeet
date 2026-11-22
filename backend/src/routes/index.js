@@ -42,6 +42,7 @@ const { customersRouter }     = require("../modules/customers/customers.routes")
 const { backupRouter }        = require("../modules/backup/backup.routes");
 const { attendanceRouter }    = require("../modules/attendance/attendance-sso.routes");
 const { purchaseRouter, partnerRouter: purchasePartnerRouter } = require("../modules/purchase/purchase-link.routes");
+const { onlineStoreRouter, storePublicRouter } = require("../modules/online-store/online-store.routes");
 const { requireAuth }   = require("../middleware/require-auth");
 const { requireTenant } = require("../middleware/require-tenant");
 const { asyncHandler }  = require("../utils/async-handler");
@@ -50,6 +51,7 @@ const { updateOwnerSetupDataNow, getOwnerSetupData } = require("../data/owner-se
 const apiRouter = express.Router();
 
 // ── Public: customer QR menu + outlet info — no auth needed ──────────────────
+apiRouter.use("/public/store", storePublicRouter);   // online store (<slug>.dinexpos.in)
 apiRouter.use("/public", publicRouter);
 
 // ── Plato Purchase server only (own signed link token, read-only) ────────────
@@ -160,6 +162,7 @@ apiRouter.put("/settings/pos-config", requireAuth, asyncHandler(async (req, res)
   const updated = getOwnerSetupData();
   res.json(updated?.posConfig || {});
 }));
+apiRouter.use("/online-store",       onlineStoreRouter);
 
 // ── GET /settings/security — fetch current security settings (PIN masked) ────
 apiRouter.get("/settings/security", requireAuth, asyncHandler(async (_req, res) => {

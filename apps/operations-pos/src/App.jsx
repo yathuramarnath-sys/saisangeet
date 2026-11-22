@@ -3090,18 +3090,21 @@ export function App() {
     const fakeTable = { id: ticketId, number: onlineOrder.orderId };
 
     const posItems = onlineOrder.items.map((item, i) => {
-      const matched = menuItems.find(m =>
-        m.name?.toLowerCase().trim() === item.name?.toLowerCase().trim()
-      );
+      // Store orders carry the real menu item id; aggregator orders are matched by name
+      const matched = (item.menuItemId && menuItems.find(m => m.id === item.menuItemId)) ||
+        menuItems.find(m => m.name?.toLowerCase().trim() === item.name?.toLowerCase().trim());
       return {
         id:         `item-${Date.now()}-${i}`,
-        menuItemId: matched?.id || `online-${i}`,
+        menuItemId: item.menuItemId || matched?.id || `online-${i}`,
         name:       item.name,
         price:      item.price,
         quantity:   item.quantity,
-        taxRate:    matched?.taxRate ?? (outlet?.defaultTaxRate ?? 0),
+        // Store packing / delivery lines are priced without GST, like the customer saw
+        taxRate:    item.isCharge ? 0 : (matched?.taxRate ?? (outlet?.defaultTaxRate ?? 0)),
         sentToKot:  true,   // auto-sent
-        note:       onlineOrder.notes || ""
+        isCharge:   item.isCharge === true,
+        // Keep the customer's per-item note (Store orders) alongside the order note
+        note:       [item.note, onlineOrder.notes].filter(Boolean).join(" · ")
       };
     });
 
@@ -3131,7 +3134,7 @@ export function App() {
       outletId:    outlet?.id,
       tableId:     ticketId,
       tableNumber: onlineOrder.orderId,
-      items:       posItems
+      items:       posItems.filter(i => !i.isCharge)   // kitchen doesn't need charge lines
     }).catch(() => {});
 
     showToast(`✓ ${onlineOrder.platform} order accepted · KOT sent`);

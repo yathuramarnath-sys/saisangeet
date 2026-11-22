@@ -26,10 +26,12 @@ function addOnlineOrder(tenantId, outletId, raw) {
     orderId:    raw.orderId   || raw.id,
     customer:   raw.customer  || { name: "Guest", phone: "", address: "" },
     items:      (raw.items    || []).map(i => ({
+      menuItemId: i.menuItemId || null,   // set for Store orders → real POS item
       name:     i.name,
       price:    Number(i.price) || 0,
       quantity: Number(i.quantity) || 1,
-      note:     i.note || ""
+      note:     i.note || "",
+      isCharge: i.isCharge === true,      // Store packing / delivery line — not sent to kitchen
     })),
     total:      Number(raw.total) || 0,
     etaMin:     Number(raw.etaMin) || null,
@@ -37,6 +39,8 @@ function addOnlineOrder(tenantId, outletId, raw) {
     source:     raw.source || "urbanpiper",   // "dyno" | "urbanpiper"
     resId:      raw.resId || null,
     aggregator: raw.aggregator || null,
+    // Online store (Plato) orders: { mode, paymentStatus, customerPhone, branchSlug, totals, location, ... }
+    meta:       raw.meta || null,
     status:     "pending",
     receivedAt: new Date().toISOString(),
   };

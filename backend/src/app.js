@@ -1,5 +1,6 @@
 // build: 2026-05-01
 const cors = require("cors");
+const { isActiveStoreDomain } = require("./db/store-domains.repository");
 const express = require("express");
 const helmet = require("helmet");
 const { Sentry } = require("./config/sentry");
@@ -41,6 +42,14 @@ const ALLOWED_ORIGINS = [
   // Allow any *.vercel.app preview deployments
 ];
 
+// Online store: <slug>.dinexpos.in + restaurants' connected custom domains
+function isStoreOrigin(origin) {
+  let host;
+  try { host = new URL(origin).hostname; } catch { return false; }
+  if (!origin.startsWith("https://")) return false;
+  return /^[a-z0-9-]+\.dinexpos\.in$/.test(host) || isActiveStoreDomain(host);
+}
+
 function createApp() {
   const app = express();
 
@@ -58,7 +67,8 @@ function createApp() {
       if (!origin) return cb(null, true);
       if (
         ALLOWED_ORIGINS.includes(origin) ||
-        /\.vercel\.app$/.test(origin)
+        /\.vercel\.app$/.test(origin) ||
+        isStoreOrigin(origin)
       ) {
         return cb(null, true);
       }
@@ -66,7 +76,8 @@ function createApp() {
     },
     credentials: true,
   }));
-  app.use(express.json({ limit: "10mb" }));
+  // Keep the raw bytes too — Razorpay webhooks (billing + online store) sign the raw body
+  app.use(express.json({ limit: "10mb", verify: (req, _res, buf) => { req.rawBody = buf; } }));
   app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
   // ── Health endpoint — used by UptimeRobot + Railway health checks ────────

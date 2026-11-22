@@ -69,6 +69,42 @@ async function sendSMS(phone, message) {
   }
 }
 
+/**
+ * Send a login OTP via Fast2SMS's OTP route (pre-approved template, no DLT
+ * setup needed). Customer sees: "Your OTP: 123456".
+ * Used by the online store until WhatsApp OTP (Meta) is live.
+ */
+async function sendOtpSMS(phone, code) {
+  if (!ENABLED) {
+    console.log(`[SMS disabled] OTP to ${phone}: ${code}`);
+    return { ok: true, skipped: true };
+  }
+
+  const apiKey = process.env.FAST2SMS_API_KEY;
+  if (!apiKey) {
+    console.warn("[SMS] FAST2SMS_API_KEY not set — cannot send OTP");
+    return { ok: false, error: "API key not configured" };
+  }
+
+  const mobile = String(phone).replace(/^\+?91/, "").replace(/\D/g, "").slice(-10);
+  if (mobile.length !== 10) return { ok: false, error: "Invalid phone number" };
+
+  try {
+    const res = await fetch(FAST2SMS_URL, {
+      method: "POST",
+      headers: { authorization: apiKey, "Content-Type": "application/json", "cache-control": "no-cache" },
+      body: JSON.stringify({ route: "otp", variables_values: String(code), numbers: mobile, flash: 0 }),
+    });
+    const data = await res.json();
+    if (data.return === true) return { ok: true };
+    console.warn(`[SMS] Fast2SMS OTP error: ${JSON.stringify(data)}`);
+    return { ok: false, error: data.message || "Send failed" };
+  } catch (err) {
+    console.warn(`[SMS] OTP network error: ${err.message}`);
+    return { ok: false, error: err.message };
+  }
+}
+
 // ── Message templates ─────────────────────────────────────────────────────────
 
 function msgJoinQueue({ name, queueNumber, outletName, waitMin, waitMax }) {
@@ -84,4 +120,4 @@ function msgCancelled({ name, outletName }) {
   return `Hi ${name}, your waitlist slot at ${outletName} has been released. We hope to see you soon! - PLATOPOS`;
 }
 
-module.exports = { sendSMS, msgJoinQueue, msgTableReady, msgCancelled };
+module.exports = { sendSMS, sendOtpSMS, msgJoinQueue, msgTableReady, msgCancelled };

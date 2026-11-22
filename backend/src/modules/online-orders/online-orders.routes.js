@@ -248,7 +248,9 @@ onlineOrdersRouter.post(
     let upCallbackFired = false;
     let dynoQueued = false;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order — no aggregator to notify
+    } else if (updated.source === "dyno") {
       // Dyno is a poll model — queue the action for its next /orders/status poll.
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
@@ -292,8 +294,16 @@ onlineOrdersRouter.post(
 
     let upCallbackFired = false;
     let dynoQueued = false;
+    let refund = null;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order: paid by Razorpay → refund the customer in full
+      if (updated.meta?.paymentStatus === "paid") {
+        const { refundForOrder } = require("../online-store/store-payments.service");
+        refund = await refundForOrder(tenantId, outletId, updated.id)
+          .catch(err => { console.error("[store-pay] refund failed:", err.message); return { refunded: false, error: err.message }; });
+      }
+    } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
         resId: updated.resId,
@@ -308,7 +318,7 @@ onlineOrdersRouter.post(
       upCallbackFired = !!getUpCreds(tenantData);
     }
 
-    res.json({ ok: true, order: updated, upCallbackFired, dynoQueued });
+    res.json({ ok: true, order: updated, refund, upCallbackFired, dynoQueued });
   })
 );
 
@@ -335,7 +345,9 @@ onlineOrdersRouter.post(
     let upCallbackFired = false;
     let dynoQueued = false;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order — no aggregator to notify
+    } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
         resId: updated.resId,
