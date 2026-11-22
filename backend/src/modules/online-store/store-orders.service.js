@@ -30,6 +30,12 @@ function nowIst(date = new Date()) {
   return { hhmm, ymd };
 }
 
+/** "18:00" → "6:00 pm" */
+function to12h(hhmm) {
+  const [h, m] = String(hhmm).split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`;
+}
+
 /** Time window check — empty from/to means always available. */
 function inWindow(from, to, hhmm) {
   if (!from || !to) return true;
@@ -55,7 +61,7 @@ function findBranch(branchSlug) {
 function branchState(settings, hhmm = nowIst().hhmm) {
   if (settings.paused) return { open: false, reason: "Not taking orders right now. Please try again later." };
   if (!isOpenAt(settings.hours, hhmm)) {
-    return { open: false, reason: `Closed now. We open at ${settings.hours.open}.` };
+    return { open: false, reason: `Closed now. We open at ${to12h(settings.hours.open)}.` };
   }
   return { open: true };
 }
@@ -170,7 +176,7 @@ async function quoteCart(branchSlug, cart = {}) {
     const shown = toStoreItem(item, catById[item.categoryId], hhmm);
     if (!shown.available) {
       errors.push(shown.soldOut ? `${item.name} is sold out.`
-        : shown.availableFrom ? `${item.name} is available from ${shown.availableFrom}.`
+        : shown.availableFrom ? `${item.name} is available from ${to12h(shown.availableFrom)}.`
         : `${item.name} is not available right now.`);
       continue;
     }
