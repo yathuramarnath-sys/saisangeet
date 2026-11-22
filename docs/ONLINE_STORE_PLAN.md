@@ -181,3 +181,20 @@ Saisangeet moves from Tezzu after Phase 3 is live on one branch (Ambur pilot) fo
 - Server re-prices every order; client totals are display-only.
 - Online-paid orders reach POS only after payment is confirmed.
 - Rate-limit OTP (per phone + per IP) and order placement.
+
+## Online payments — Razorpay Route (decided 2026-11-22)
+Same model as Tezzu: Plato's Razorpay account collects, each restaurant gets a **Route linked account**
+(`acc_…`) created from Owner Web with its bank details; money settles to the restaurant T+2.
+
+- **Fees:** Razorpay gateway fee (~2% + GST) is borne by the **restaurant**; Plato keeps a **flat ₹10 per
+  online-paid order**. Restaurant receives `total − gateway fee − ₹10`. Cash orders: no fee.
+- **Flow:** store-web opens Razorpay Checkout → webhook `payment.captured` → read the actual `fee + tax`
+  from the payment → create transfer to the restaurant's linked account → push order to POS.
+  Unpaid orders never reach the POS.
+- **Reject / cancel:** full refund to the customer with the transfer reversed.
+- **Onboarding (Owner Web → Online Store → Payments):** business name, type, PAN, GSTIN (optional),
+  contact, bank account + IFSC + holder name → Razorpay `/v2/accounts` + stakeholder + Route product →
+  status `activated` after Razorpay's bank / KYC checks. Show Account / KYC / Bank status like Tezzu.
+- **Later:** rider delivery fee as a second transfer to the rider's linked account ([[Plato Delivery]]).
+- **Needs:** Route enabled on Plato's Razorpay account (Dashboard → Route → activate), test keys for development.
+- Saisangeet's existing linked account belongs to Tezzu's Razorpay — it is re-created under Plato.
