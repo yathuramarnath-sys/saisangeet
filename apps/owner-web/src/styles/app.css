@@ -15219,6 +15219,8 @@ button.inv-toggle:focus-visible {
 .oo-timeline-dur {
   font-size: 0.72rem; font-weight: 700; color: var(--accent);
   background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; display: inline-block; margin-top: 2px;
+}
+
 /* ── Online Store (os-) ─────────────────────────────────────────────────────── */
 .os-page { display: flex; flex-direction: column; gap: 16px; max-width: 920px; }
 .os-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 24px 0; }
