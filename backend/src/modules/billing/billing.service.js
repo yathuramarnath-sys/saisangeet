@@ -67,6 +67,8 @@ const RESERVED_SLUGS = new Set([
   "app", "www", "api", "mail", "admin", "static", "cdn",
   "billing", "support", "help", "demo", "test", "plato", "pos",
   "dinexpos", "dinex", "login", "signup", "dashboard",
+  // Existing app hosts + online-store words
+  "order", "orders", "captain", "kds", "store", "stores", "shop", "menu", "status",
 ]);
 
 function slugify(name) {

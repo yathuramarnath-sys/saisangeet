@@ -37,6 +37,14 @@ const env = {
   // MSG91 SMS
   msg91AuthKey: process.env.MSG91_AUTH_KEY || "",
   msg91Sender:  process.env.MSG91_SENDER   || "PLATOPOS",
+
+  // Online store — <slug>.dinexpos.in + restaurant custom domains
+  storeBaseDomain:    process.env.STORE_BASE_DOMAIN    || "dinexpos.in",
+  vercelToken:        process.env.VERCEL_TOKEN         || "",
+  vercelTeamId:       process.env.VERCEL_TEAM_ID       || "",
+  vercelStoreProject: process.env.VERCEL_STORE_PROJECT || "",   // Vercel project serving apps/store-web
+  cloudflareApiToken: process.env.CLOUDFLARE_API_TOKEN || "",   // DNS edit on the dinexpos.in zone
+  cloudflareZoneId:   process.env.CLOUDFLARE_ZONE_ID   || "",
 };
 
 module.exports = {

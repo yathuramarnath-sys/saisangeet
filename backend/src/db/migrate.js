@@ -178,6 +178,15 @@ async function runMigrations() {
     console.error("[migrate] Could not set up online_orders table:", err.message);
   }
 
+  // ── 7d. Online-store custom domains (+ CORS allow-list cache) ────────────────
+  try {
+    const { ensureStoreDomainsTable } = require("./store-domains.repository");
+    const n = await ensureStoreDomainsTable();
+    console.log(`[migrate] store_domains table verified — ${n} active custom domain(s).`);
+  } catch (err) {
+    console.error("[migrate] Could not set up store_domains table:", err.message);
+  }
+
   // ── 7. Owner auth field repair ───────────────────────────────────────────────
   // Scan every tenant for owner accounts with missing email / passwordHash and
   // repair what can be recovered from users_index. Logs critical errors for any

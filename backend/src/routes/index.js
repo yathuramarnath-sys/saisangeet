@@ -39,6 +39,7 @@ const { inventoryRouter }    = require("../modules/inventory/inventory.routes");
 const { advanceOrdersRouter } = require("../modules/advance-orders/advance-orders.routes");
 const { customersRouter }     = require("../modules/customers/customers.routes");
 const { backupRouter }        = require("../modules/backup/backup.routes");
+const { onlineStoreRouter, storePublicRouter } = require("../modules/online-store/online-store.routes");
 const { requireAuth }   = require("../middleware/require-auth");
 const { requireTenant } = require("../middleware/require-tenant");
 const { asyncHandler }  = require("../utils/async-handler");
@@ -47,6 +48,7 @@ const { updateOwnerSetupDataNow, getOwnerSetupData } = require("../data/owner-se
 const apiRouter = express.Router();
 
 // ── Public: customer QR menu + outlet info — no auth needed ──────────────────
+apiRouter.use("/public/store", storePublicRouter);   // online store (<slug>.dinexpos.in)
 apiRouter.use("/public", publicRouter);
 
 // ── Public: app version manifest — no auth needed ─────────────────────────────
@@ -124,6 +126,7 @@ apiRouter.use("/inventory",          inventoryRouter);
 apiRouter.use("/advance-orders",     advanceOrdersRouter);
 apiRouter.use("/customers",          customersRouter);
 apiRouter.use("/backup",             backupRouter);
+apiRouter.use("/online-store",       onlineStoreRouter);
 
 // ── GET /settings/security — fetch current security settings (PIN masked) ────
 apiRouter.get("/settings/security", requireAuth, asyncHandler(async (_req, res) => {
