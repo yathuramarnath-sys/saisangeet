@@ -232,7 +232,15 @@ onlineOrdersRouter.post(
     const tenantData = await runWithTenant(tenantId, () => getOwnerSetupData());
     upReject(updated.id, tenantData, { reason: reason || "Restaurant busy" }).catch(() => {});
 
-    res.json({ ok: true, order: updated, upCallbackFired: !!getUpCreds(tenantData) });
+    // Online-store order paid by Razorpay → refund the customer in full
+    let refund = null;
+    if (updated.platform === "Store" && updated.meta?.paymentStatus === "paid") {
+      const { refundForOrder } = require("../online-store/store-payments.service");
+      refund = await refundForOrder(tenantId, outletId, updated.id)
+        .catch(err => { console.error("[store-pay] refund failed:", err.message); return { refunded: false, error: err.message }; });
+    }
+
+    res.json({ ok: true, order: updated, refund, upCallbackFired: !!getUpCreds(tenantData) });
   })
 );
 

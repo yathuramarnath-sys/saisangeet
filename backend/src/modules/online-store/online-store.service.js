@@ -117,8 +117,30 @@ function saveStoreSettings(payload = {}) {
     whatsapp: { mode: payload.whatsapp?.mode === "own" ? "own" : current.whatsapp.mode },
     outlets,
   };
-  updateOwnerSetupData(d => ({ ...d, onlineStore: next }));
+  // Keep other onlineStore fields (e.g. payments.linkedAccount)
+  updateOwnerSetupData(d => ({ ...d, onlineStore: { ...(d.onlineStore || {}), ...next } }));
   return next;
+}
+
+// ── Online payment readiness ─────────────────────────────────────────────────
+
+/**
+ * Online payment is offered only when Razorpay keys exist AND the restaurant's
+ * Route linked account is activated (money settles straight to their bank —
+ * Plato never holds it). STORE_PAYMENTS_WITHOUT_ROUTE=true is for local testing only.
+ * Must run inside runWithTenant.
+ */
+function onlinePaymentsReady() {
+  const keys = (process.env.RAZORPAY_KEY_ID || process.env.RAZORPAY_TEST_KEY_ID) &&
+               (process.env.RAZORPAY_KEY_SECRET || process.env.RAZORPAY_TEST_KEY_SECRET);
+  if (!keys) return false;
+  const acc = getOwnerSetupData().onlineStore?.payments?.linkedAccount;
+  return acc?.status === "activated" || process.env.STORE_PAYMENTS_WITHOUT_ROUTE === "true";
+}
+
+/** Payment modes customers actually get (online only when ready). */
+function effectivePayment(settings) {
+  return { online: settings.payment.online && onlinePaymentsReady(), cash: settings.payment.cash };
 }
 
 // ── Public view ───────────────────────────────────────────────────────────────
@@ -166,7 +188,7 @@ function getPublicStore(slug, restaurantName) {
       delivery: s.delivery.enabled
         ? { enabled: true, charge: s.delivery.charge, freeAbove: s.delivery.freeAbove, etaMins: s.delivery.etaMins }
         : { enabled: false },
-      payment:  s.payment,
+      payment:  effectivePayment(s),
     }));
 
   return {
@@ -178,6 +200,8 @@ function getPublicStore(slug, restaurantName) {
 }
 
 module.exports = {
+  onlinePaymentsReady,
+  effectivePayment,
   getStoreSettings,
   saveStoreSettings,
   getPublicStore,

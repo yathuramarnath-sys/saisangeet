@@ -19,6 +19,8 @@
  *   GET    /:slug/orders/:id            — track one order (customer token, own orders only)
  *   GET    /:slug/me/orders             — order history (customer token)
  *   GET    /:slug/me · PUT /:slug/me    — saved name, addresses, usual notes + usual items
+ *   POST   /:slug/payments/verify       — Razorpay Checkout success → verify → order to POS
+ *   POST   /razorpay/webhook            — Razorpay payment.captured / order.paid (backup to verify)
  */
 
 const express = require("express");
@@ -37,6 +39,7 @@ const {
   getStoreSettings,
   saveStoreSettings,
   getPublicStore,
+  onlinePaymentsReady,
 } = require("./online-store.service");
 const domains = require("./domains.service");
 const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
@@ -49,6 +52,8 @@ const {
 } = require("./store-orders.service");
 const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
+const { prepareOrder } = require("./store-orders.service");
+const payments = require("./store-payments.service");
 const {
   saveStoreDomain,
   deleteStoreDomain,
@@ -93,6 +98,10 @@ async function buildOverview(tenantId) {
       ? { domain: custom.domain, status: custom.status, records: custom.detail?.records || domains.dnsInstructions(custom.domain) }
       : null,
     autoDomains:  domains.vercelConfigured(),   // false → links work once DNS is set up by Plato
+    payments: {
+      ready:         onlinePaymentsReady(),
+      linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
+    },
   };
 }
 
@@ -301,9 +310,24 @@ storePublicRouter.post("/:slug/:branch/quote", storeOrderLimiter, withStore, asy
 }));
 
 storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
-  const { tenantId } = req.storeTenant;
+  const { tenantId, restaurantName } = req.storeTenant;
+  const body = req.body || {};
+
+  // Online payment: nothing reaches the POS until Razorpay confirms the payment
+  if (body.payment === "online") {
+    const prepared = await runWithTenant(tenantId, () => prepareOrder(tenantId, req.params.branch, req.customer.phone, body));
+    if (prepared.errors) return res.status(400).json({ message: prepared.errors[0], errors: prepared.errors });
+    try {
+      const storeName = await runWithTenant(tenantId, () => getOwnerSetupData().businessProfile?.tradeName) || restaurantName;
+      return res.status(202).json({ payment: await payments.createPayment(tenantId, prepared.draft, storeName) });
+    } catch (err) {
+      console.error("[store-pay] create failed:", err.message);
+      return res.status(502).json({ message: "Could not start online payment. Please try again or choose cash." });
+    }
+  }
+
   const result = await runWithTenant(tenantId, () =>
-    placeOrder(tenantId, req.params.branch, req.customer.phone, req.body || {})
+    placeOrder(tenantId, req.params.branch, req.customer.phone, body)
   );
   if (result.errors) return res.status(400).json({ message: result.errors[0], errors: result.errors });
 
@@ -317,6 +341,38 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
   console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
   const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
   res.status(201).json(view);
+}));
+
+storePublicRouter.post("/:slug/payments/verify", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const b = req.body || {};
+  if (!payments.verifyCheckoutSignature(b)) {
+    return res.status(400).json({ message: "Payment could not be verified. If money was deducted it will be refunded automatically." });
+  }
+  const result = await payments.finalizePaid({
+    rzpOrderId: b.razorpay_order_id, rzpPaymentId: b.razorpay_payment_id, io: req.app.locals.io,
+  });
+  if (result.status === "failed") return res.status(400).json({ message: "Payment was not completed." });
+  if (result.tenantId !== tenantId || result.phone !== req.customer.phone) return res.status(404).json({ message: "Order not found" });
+  if (!result.onlineOrderId) return res.status(202).json({ pending: true });
+
+  const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.onlineOrderId, req.customer.phone));
+  res.status(201).json(view);
+}));
+
+storePublicRouter.post("/razorpay/webhook", asyncHandler(async (req, res) => {
+  if (!payments.verifyWebhookSignature(req.rawBody || Buffer.from(""), req.headers["x-razorpay-signature"])) {
+    return res.status(400).json({ message: "Invalid signature" });
+  }
+  const event   = req.body?.event;
+  const payment = req.body?.payload?.payment?.entity;
+  if ((event === "payment.captured" || event === "order.paid") && payment?.order_id) {
+    const result = await payments.finalizePaid({
+      rzpOrderId: payment.order_id, rzpPaymentId: payment.id, io: req.app.locals.io,
+    }).catch(err => ({ status: "error", reason: err.message }));
+    console.log(`[store-pay] webhook ${event} | ${payment.id} | ${result.status}`);
+  }
+  res.json({ ok: true });   // always 200 for valid signatures, so Razorpay doesn't retry forever
 }));
 
 module.exports = { onlineStoreRouter, storePublicRouter, resolveStoreTenant };

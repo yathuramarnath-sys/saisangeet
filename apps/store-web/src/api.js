@@ -82,8 +82,23 @@ export const api = {
   order:     (slug, id)           => request(`/${slug}/orders/${id}`, { auth: true }),
   myOrders:  (slug)               => request(`/${slug}/me/orders`, { auth: true }),
   me:        (slug)               => request(`/${slug}/me`, { auth: true }),
+  verifyPayment: (slug, resp)     => request(`/${slug}/payments/verify`, { method: "POST", body: resp, auth: true }),
   saveMe:    (slug, body)         => request(`/${slug}/me`, { method: "PUT", body, auth: true }),
 };
+
+/** Load Razorpay Checkout once (only when the customer chooses online payment). */
+let razorpayScript;
+export function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  razorpayScript ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.onload = () => resolve(window.Razorpay);
+    s.onerror = () => { razorpayScript = null; reject(new Error("Could not open payment. Check your internet and try again.")); };
+    document.head.appendChild(s);
+  });
+  return razorpayScript;
+}
 
 export const rupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 

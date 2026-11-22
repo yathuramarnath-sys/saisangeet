@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, load, save, session, rupees, prettyTime, prettyPhone } from "./api";
+import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay } from "./api";
 import { BrandMark } from "./App";
 
 // ── cart (per brand + branch, in localStorage) ────────────────────────────────
@@ -157,6 +157,9 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
   const [profile, setProfile] = useState(() => ({ addressLabel: "Home", ...session.profile }));
   const [notes, setNotes]     = useState("");
   const [addressId, setAddressId] = useState(NEW_ADDRESS);
+  const pay = menu.branch.payment;
+  const [method, setMethod] = useState(pay.online ? "online" : "cash");
+  const [payNote, setPayNote] = useState("");
   const loggedIn = !!customer || !!session.token;
 
   // Saved details fill in automatically once the profile arrives
@@ -200,22 +203,59 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
   const detailsOk = profile.name.trim() && (!needsAddress || profile.address.trim().length >= 8);
   const canPlace  = quote?.canOrder && loggedIn && detailsOk && !placing && !quoting;
 
+  const orderBody = () => ({
+    mode, items, payment: method, notes,
+    name: profile.name, address: profile.address, landmark: profile.landmark,
+    lat: profile.lat, lng: profile.lng,
+    addressId: addressId === NEW_ADDRESS ? undefined : addressId,
+    addressLabel: profile.addressLabel,
+  });
+
+  /** Razorpay confirmed on the customer's side → backend verifies and sends the order to the restaurant. */
+  async function confirmPayment(resp, attempt = 0) {
+    setPayNote("Payment received — confirming your order…");
+    try {
+      const order = await api.verifyPayment(store.slug, resp);
+      if (order.pending && attempt < 6) return setTimeout(() => confirmPayment(resp, attempt + 1), 2000);
+      if (order.pending) { setPayNote(""); setPlacing(false); onPlaced(null); return; }
+      onPlaced(order);
+    } catch (err) {
+      setPayNote("");
+      setPlacing(false);
+      setError(err.message);
+    }
+  }
+
+  async function payOnline() {
+    const { payment } = await api.placeOrder(store.slug, branch.slug, orderBody());
+    const Razorpay = await loadRazorpay();
+    const rzp = new Razorpay({
+      key:         payment.keyId,
+      order_id:    payment.orderId,
+      amount:      payment.amount,
+      currency:    payment.currency,
+      name:        payment.name,
+      description: payment.description,
+      prefill:     payment.prefill,
+      theme:       { color: "#0f7a55" },
+      handler:     (resp) => confirmPayment(resp),
+      modal:       { ondismiss: () => { setPlacing(false); setError("Payment cancelled. Your order was not placed."); } },
+    });
+    rzp.on("payment.failed", (e) => setError(e?.error?.description || "Payment failed. Please try again."));
+    rzp.open();
+  }
+
   async function place() {
     setPlacing(true); setError("");
     session.saveProfile({ name: profile.name, address: profile.address, landmark: profile.landmark });
     try {
-      const order = await api.placeOrder(store.slug, branch.slug, {
-        mode, items, payment: "cash", notes,
-        name: profile.name, address: profile.address, landmark: profile.landmark,
-        lat: profile.lat, lng: profile.lng,
-        addressId: addressId === NEW_ADDRESS ? undefined : addressId,
-        addressLabel: profile.addressLabel,
-      });
+      if (method === "online") return await payOnline();   // placing stays true until Razorpay finishes
+      const order = await api.placeOrder(store.slug, branch.slug, orderBody());
       onPlaced(order);
+      setPlacing(false);
     } catch (err) {
       if (err.status === 401) onLogout();
       setError(err.message);
-    } finally {
       setPlacing(false);
     }
   }
@@ -336,14 +376,19 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
 
         <section className="card">
           <h3>Payment</h3>
-          <label className="pay-opt selected">
-            <input type="radio" checked readOnly />
-            <span>{mode === "delivery" ? "Cash on delivery" : "Pay at counter"}</span>
-          </label>
-          <label className="pay-opt disabled">
-            <input type="radio" disabled />
-            <span>UPI / Card <em>Coming soon</em></span>
-          </label>
+          {pay.online && (
+            <label className={`pay-opt${method === "online" ? " selected" : ""}`}>
+              <input type="radio" name="pay" checked={method === "online"} onChange={() => setMethod("online")} />
+              <span>UPI / Card / Net banking <em>Pay now</em></span>
+            </label>
+          )}
+          {pay.cash && (
+            <label className={`pay-opt${method === "cash" ? " selected" : ""}`}>
+              <input type="radio" name="pay" checked={method === "cash"} onChange={() => setMethod("cash")} />
+              <span>{mode === "delivery" ? "Cash on delivery" : "Pay at counter"}</span>
+            </label>
+          )}
+          {payNote && <p className="muted small">{payNote}</p>}
         </section>
 
         {error && <p className="form-error">{error}</p>}
@@ -351,10 +396,11 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
 
       <footer className="sheet-foot">
         <button type="button" className="btn btn-primary btn-block" disabled={!canPlace} onClick={place}>
-          {placing ? "Placing order…"
+          {placing ? (method === "online" ? "Waiting for payment…" : "Placing order…")
             : !loggedIn ? "Login to place order"
             : !detailsOk ? (needsAddress ? "Add name & address" : "Add your name")
-            : quote ? `Place order · ${rupees(quote.total)}` : "Place order"}
+            : !quote ? "Place order"
+            : method === "online" ? `Pay ${rupees(quote.total)}` : `Place order · ${rupees(quote.total)}`}
         </button>
       </footer>
     </div>
@@ -554,7 +600,7 @@ export function MenuPage({ store, branch, navigate }) {
           onLogin={loadCustomer}
           onLogout={() => { session.clear(); setCustomer(null); }}
           onClose={() => setShowCart(false)}
-          onPlaced={order => { clear(); navigate(`/order/${order.id}`); }}
+          onPlaced={order => { clear(); navigate(order ? `/order/${order.id}` : "/orders"); }}
         />
       )}
     </div>

@@ -240,3 +240,4 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 .label-chips { display: flex; gap: 8px; }
 .label-chips button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; color: var(--muted); }
 .label-chips button.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-dark); }
+.refund-note { margin: 4px 0 0; background: var(--brand-soft); color: var(--brand-dark); border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600; }

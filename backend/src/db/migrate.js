@@ -196,6 +196,15 @@ async function runMigrations() {
     console.error("[migrate] Could not set up store_customers table:", err.message);
   }
 
+  // ── 7f. Online-store payments (orders waiting for Razorpay) ─────────────────
+  try {
+    const { ensureStorePaymentsTable } = require("./store-payments.repository");
+    await ensureStorePaymentsTable();
+    console.log("[migrate] store_payments table verified.");
+  } catch (err) {
+    console.error("[migrate] Could not set up store_payments table:", err.message);
+  }
+
   // ── 7. Owner auth field repair ───────────────────────────────────────────────
   // Scan every tenant for owner accounts with missing email / passwordHash and
   // repair what can be recovered from users_index. Logs critical errors for any

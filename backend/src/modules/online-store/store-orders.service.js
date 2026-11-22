@@ -16,7 +16,7 @@ const { getOwnerSetupData } = require("../../data/owner-setup-store");
 const { fetchMenuItems }    = require("../menu/menu.service");
 const { addOnlineOrder, getOnlineOrders } = require("../online-orders/online-orders.store");
 const { getOnlineOrderById, listOnlineOrdersForCustomer } = require("../../db/online-orders.repository");
-const { getStoreSettings, isOpenAt } = require("./online-store.service");
+const { getStoreSettings, isOpenAt, effectivePayment } = require("./online-store.service");
 const { rememberFromOrder } = require("./store-customers.service");
 
 const HIDDEN_STATUSES = new Set(["hidden", "draft", "inactive", "archived", "disabled"]);
@@ -118,7 +118,7 @@ async function getBranchMenu(branchSlug) {
       id: outlet.id, slug: settings.slug, name: outlet.name,
       ...branchState(settings, hhmm),
       hours: settings.hours, minOrder: settings.minOrder,
-      pickup: settings.pickup, delivery: settings.delivery, payment: settings.payment,
+      pickup: settings.pickup, delivery: settings.delivery, payment: effectivePayment(settings),
       address: settings.address, phone: settings.phone,
     },
     categories: categories
@@ -225,68 +225,91 @@ function nextOrderNo(tenantId, outletId) {
 }
 
 /**
- * @param {string} tenantId
- * @param {string} branchSlug
- * @param {string} phone   — verified customer phone ("91XXXXXXXXXX")
- * @param {object} body    — { mode, items, name, address, landmark, notes, payment }
- * @returns {{ order, quote } | { errors }}
+ * Validate + price an order without side effects. Used for cash orders and
+ * before opening online payment.
+ * @param {object} body — { mode, items, name, address, landmark, lat, lng, notes, payment, addressId, addressLabel }
+ * @returns {{ draft } | { errors }}
  */
-async function placeOrder(tenantId, branchSlug, phone, body = {}) {
+async function prepareOrder(tenantId, branchSlug, phone, body = {}) {
   const quote = await quoteCart(branchSlug, body);
   if (!quote.canOrder) return { errors: quote.errors };
 
   const { outlet, settings } = findBranch(branchSlug);
-  const name    = String(body.name || "").trim().slice(0, 60);
-  const address = String(body.address || "").trim().slice(0, 300);
-  const landmark = String(body.landmark || "").trim().slice(0, 120);
-  const notes   = String(body.notes || "").trim().slice(0, 300);
-
-  if (!name) return { errors: ["Please enter your name."] };
-  if (quote.mode === "delivery" && address.length < 8) return { errors: ["Please enter your full delivery address."] };
+  const customer = {
+    name:     String(body.name || "").trim().slice(0, 60),
+    address:  String(body.address || "").trim().slice(0, 300),
+    landmark: String(body.landmark || "").trim().slice(0, 120),
+    notes:    String(body.notes || "").trim().slice(0, 300),
+    lat:      Number.isFinite(Number(body.lat)) && body.lat !== null ? Number(body.lat) : null,
+    lng:      Number.isFinite(Number(body.lng)) && body.lng !== null ? Number(body.lng) : null,
+    addressId:    body.addressId,
+    addressLabel: body.addressLabel,
+  };
+  if (!customer.name) return { errors: ["Please enter your name."] };
+  if (quote.mode === "delivery" && customer.address.length < 8) return { errors: ["Please enter your full delivery address."] };
 
   const payment = body.payment === "online" ? "online" : "cash";
-  if (payment === "online") return { errors: ["Online payment is coming soon — please choose cash / pay at counter."] };
-  if (!settings.payment.cash) return { errors: ["This branch is not accepting cash orders right now."] };
+  if (payment === "online" && !effectivePayment(settings).online) return { errors: ["Online payment is not available at this branch."] };
+  if (payment === "cash" && !settings.payment.cash) return { errors: ["This branch accepts online payment only."] };
+
+  return { draft: { outletId: outlet.id, branchSlug: settings.slug, phone, payment, quote, customer } };
+}
+
+/**
+ * Turn a prepared draft into a POS online order (and remember the customer).
+ * @param {object} paymentInfo — { paymentStatus: "cod" | "paid", razorpay?: { orderId, paymentId } }
+ * @returns {{ order, outletId }}
+ */
+async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod" }) {
+  const { outletId, branchSlug, phone, payment, quote, customer: c } = draft;
 
   const extraLines = [];
   if (quote.packing > 0)     extraLines.push({ name: "Packing charge",  price: quote.packing,     quantity: 1, isCharge: true });
   if (quote.deliveryFee > 0) extraLines.push({ name: "Delivery charge", price: quote.deliveryFee, quantity: 1, isCharge: true });
 
   // Remember details for next time + count the order (shown to the POS as "Regular")
-  const lat = Number.isFinite(Number(body.lat)) ? Number(body.lat) : null;
-  const lng = Number.isFinite(Number(body.lng)) ? Number(body.lng) : null;
-  const regular = await rememberFromOrder(tenantId, phone, {
-    name, mode: quote.mode, address, landmark, lat, lng, notes,
-    addressId: body.addressId, addressLabel: body.addressLabel,
-  });
+  const regular = await rememberFromOrder(tenantId, phone, { ...c, mode: quote.mode });
 
-  const fullAddress = [address, landmark && `Landmark: ${landmark}`].filter(Boolean).join(", ");
-  const order = addOnlineOrder(tenantId, outlet.id, {
+  const paid = paymentInfo.paymentStatus === "paid";
+  const fullAddress = [c.address, c.landmark && `Landmark: ${c.landmark}`].filter(Boolean).join(", ");
+  const order = addOnlineOrder(tenantId, outletId, {
     platform: "Store",
-    orderId:  nextOrderNo(tenantId, outlet.id),
-    customer: { name, phone: `+${phone}`, address: quote.mode === "delivery" ? fullAddress : "" },
+    orderId:  nextOrderNo(tenantId, outletId),
+    customer: { name: c.name, phone: `+${phone}`, address: quote.mode === "delivery" ? fullAddress : "" },
     items: [
       ...quote.lines.map(l => ({ menuItemId: l.menuItemId, name: l.name, price: l.price, quantity: l.qty, note: l.note })),
       ...extraLines,
     ],
     total:  quote.total,
     etaMin: quote.etaMins,
-    notes:  [quote.mode === "delivery" ? "🛵 DELIVERY" : "🛍️ PICKUP", "Cash / pay at counter", notes].filter(Boolean).join(" · "),
+    notes:  [
+      quote.mode === "delivery" ? "🛵 DELIVERY" : "🛍️ PICKUP",
+      paid ? "✅ PAID ONLINE" : quote.mode === "delivery" ? "Cash on delivery" : "Pay at counter",
+      c.notes,
+    ].filter(Boolean).join(" · "),
     meta: {
       mode:          quote.mode,
       payment,
-      paymentStatus: "cod",
+      paymentStatus: paymentInfo.paymentStatus,
+      razorpay:      paymentInfo.razorpay || null,
       customerPhone: phone,
-      branchSlug:    settings.slug,
+      branchSlug,
       subtotal:      quote.subtotal,
       packing:       quote.packing,
       tax:           quote.tax,
       deliveryFee:   quote.deliveryFee,
-      location:      quote.mode === "delivery" && lat !== null && lng !== null ? { lat, lng } : null,
+      location:      quote.mode === "delivery" && c.lat !== null && c.lng !== null ? { lat: c.lat, lng: c.lng } : null,
       customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
     },
   });
-  return { order, outletId: outlet.id, quote };
+  return { order, outletId };
+}
+
+/** Cash / pay-at-counter order: prepare + commit in one step. */
+async function placeOrder(tenantId, branchSlug, phone, body = {}) {
+  const prepared = await prepareOrder(tenantId, branchSlug, phone, { ...body, payment: "cash" });
+  if (prepared.errors) return prepared;
+  return commitOrder(tenantId, prepared.draft, { paymentStatus: "cod" });
 }
 
 // ── Tracking + history ────────────────────────────────────────────────────────
@@ -318,6 +341,8 @@ function toCustomerView(order, outletName) {
       menuItemId: i.menuItemId, name: i.name, qty: i.quantity, price: i.price,
     })),
     subtotal: m.subtotal, packing: m.packing, tax: m.tax, deliveryFee: m.deliveryFee, total: order.total,
+    paid:     m.paymentStatus === "paid",
+    refunded: !!order.refund,
     etaMins:   order.etaMin,
     address:   order.customer?.address || "",
     receivedAt: order.receivedAt,
@@ -353,4 +378,4 @@ async function listCustomerOrders(tenantId, phone) {
   return all.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt))).slice(0, 20);
 }
 
-module.exports = { getBranchMenu, quoteCart, placeOrder, getCustomerOrder, listCustomerOrders };
+module.exports = { getBranchMenu, quoteCart, prepareOrder, commitOrder, placeOrder, getCustomerOrder, listCustomerOrders };

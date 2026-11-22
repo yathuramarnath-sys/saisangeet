@@ -83,6 +83,13 @@ export function TrackPage({ store, orderId, navigate }) {
           <div className="track-icon">{rejected ? "❌" : order.status === "pending" ? "⏳" : "👨‍🍳"}</div>
           <h2>{order.statusLabel}</h2>
           {rejected && order.rejectReason && <p className="muted">Reason: {order.rejectReason}</p>}
+          {rejected && order.paid && (
+            <p className="refund-note">
+              {order.refunded
+                ? `💸 Refund of ${rupees(order.total)} started — it reaches your account in 2–5 working days.`
+                : "Your payment will be refunded in full."}
+            </p>
+          )}
           {order.status === "pending" && <p className="muted">The restaurant will confirm your order shortly.</p>}
           {!rejected && order.status !== "pending" && order.etaMins && (
             <p className="muted">
@@ -116,7 +123,7 @@ export function TrackPage({ store, orderId, navigate }) {
             <div className="sub"><span>Delivery fee</span><span>{order.deliveryFee > 0 ? rupees(order.deliveryFee) : "FREE"}</span></div>
           )}
           <div className="bill-total">
-            <span>{order.mode === "delivery" ? "Pay on delivery" : "Pay at counter"}</span>
+            <span>{order.paid ? "Paid online ✅" : order.mode === "delivery" ? "Pay on delivery" : "Pay at counter"}</span>
             <span>{rupees(order.total)}</span>
           </div>
         </section>

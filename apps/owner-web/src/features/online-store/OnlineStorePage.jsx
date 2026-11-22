@@ -246,7 +246,7 @@ function WhatsAppCard({ mode, onChange }) {
 
 // ─── Branch settings ──────────────────────────────────────────────────────────
 
-function BranchCard({ outlet, s, url, onChange }) {
+function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
   const set   = (patch) => onChange({ ...s, ...patch });
   const setIn = (key, patch) => onChange({ ...s, [key]: { ...s[key], ...patch } });
 
@@ -331,8 +331,10 @@ function BranchCard({ outlet, s, url, onChange }) {
           )}
 
           <div className="os-grid">
-            <Toggle checked={false} onChange={() => {}}
-              label="Online payment" hint="UPI, cards (PhonePe) — coming soon" />
+            <Toggle checked={s.payment.online} onChange={v => setIn("payment", { online: v })}
+              label="Online payment" hint={paymentsReady
+                ? "UPI, cards, net banking — money settles to your bank (T+2)"
+                : "Shown to customers once your bank account is connected"} />
             <Toggle checked={s.payment.cash} onChange={v => setIn("payment", { cash: v })}
               label="Cash / pay at counter" hint="Pay on pickup or on delivery" />
             <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
@@ -438,6 +440,7 @@ export function OnlineStorePage() {
                 outlet={outlet}
                 s={draft.outlets[outlet.id]}
                 url={overview.storeUrl ? `${overview.storeUrl}/${toSlug(draft.outlets[outlet.id].slug)}` : null}
+                paymentsReady={!!overview.payments?.ready}
                 onChange={s => setDraft({ ...draft, outlets: { ...draft.outlets, [outlet.id]: s } })}
               />
             ))}
