@@ -232,11 +232,19 @@ onlineOrdersRouter.post(
     const { outletId, prepMins } = req.body;
     if (!outletId) return res.status(400).json({ error: "outletId required" });
 
-    const updated = updateOnlineOrderStatus(tenantId, outletId, req.params.orderId, "accepted", {
+    // Exactly one accept wins: a second terminal (or auto-accept on another POS)
+    // gets 409 and must not create another KOT. Check + update run in the same
+    // synchronous step, so no other request can interleave.
+    const existing = getOnlineOrders(tenantId, outletId)
+      .find(o => o.id === req.params.orderId || o.orderId === req.params.orderId);
+    if (!existing) return res.status(404).json({ error: "Order not found" });
+    if (existing.status !== "pending") {
+      return res.status(409).json({ error: "Order already handled", status: existing.status, alreadyAccepted: existing.status === "accepted" });
+    }
+    const updated = updateOnlineOrderStatus(tenantId, outletId, existing.id, "accepted", {
       acceptedAt: new Date().toISOString(),
       acceptedBy: req.user?.name || "POS",
     });
-    if (!updated) return res.status(404).json({ error: "Order not found" });
 
     // Persist status change (fire-and-forget)
     updateOnlineOrderInDB(updated.id, {

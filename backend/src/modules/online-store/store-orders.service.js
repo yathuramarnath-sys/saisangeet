@@ -331,6 +331,8 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
       location:      quote.mode === "delivery" && c.lat !== null && c.lng !== null ? { lat: c.lat, lng: c.lng } : null,
       distanceKm:    quote.mode === "delivery" ? quote.distanceKm : null,
       customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
+      // Branch setting at order time: a POS that receives it accepts + sends KOT itself
+      autoAccept:    !!getStoreSettings().outlets[outletId]?.autoAccept,
     },
   });
   // Persist like Swiggy / Zomato orders, so it survives restarts and shows in Online Orders history

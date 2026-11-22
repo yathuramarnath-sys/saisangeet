@@ -120,10 +120,12 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
     ));
     // Clear prep time choice
     setPrepTimes(prev => { const n = { ...prev }; delete n[order.id]; return n; });
-    // Tell backend (includes prep time for UrbanPiper)
-    api.post(`/online-orders/${order.id}/accept`, { outletId, prepMins }).catch(() => {});
-    // Hand off to App.jsx to create POS order + send KOT
-    onAccept(order);
+    // Tell backend (includes prep time for UrbanPiper), then create the POS order + KOT.
+    // 409 = another terminal (or auto-accept) already took it → no second KOT.
+    // Network errors still accept locally so the POS keeps working offline.
+    api.post(`/online-orders/${order.id}/accept`, { outletId, prepMins })
+      .then(() => onAccept(order))
+      .catch(err => { if (err?.status !== 409) onAccept(order); });
   }
 
   // ── Mark food ready ──────────────────────────────────────────────────────
