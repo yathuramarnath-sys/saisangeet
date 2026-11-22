@@ -6,17 +6,18 @@ import { useEffect, useState } from "react";
 import { api, session, rupees, save, directionsUrl } from "./api";
 import { LoginBox } from "./MenuPage";
 
-const ACTIVE = new Set(["pending", "accepted", "preparing", "ready", "dispatched"]);
+const ACTIVE = new Set(["pending", "accepted", "preparing", "food_ready", "ready", "dispatched"]);
 
 function steps(order) {
-  const last = order.mode === "delivery" ? "Out for delivery" : "Ready for pickup";
-  const reached = {
-    pending: 1, accepted: 2, preparing: 2, ready: 3, dispatched: 3, delivered: 4, completed: 4,
-  }[order.status] || 1;
+  const delivery = order.mode === "delivery";
+  const reached = delivery
+    ? { pending: 1, accepted: 2, preparing: 2, food_ready: 2, ready: 2, dispatched: 3, delivered: 4, completed: 4 }[order.status] || 1
+    : { pending: 1, accepted: 2, preparing: 2, food_ready: 3, ready: 3, completed: 4 }[order.status] || 1;
   return [
     { label: "Order placed", done: reached >= 1 },
     { label: "Accepted by restaurant", done: reached >= 2 },
-    { label: last, done: reached >= 3 },
+    { label: delivery ? "Out for delivery" : "Ready for pickup", done: reached >= 3 },
+    { label: delivery ? "Delivered" : "Picked up", done: reached >= 4 },
   ];
 }
 
@@ -80,7 +81,10 @@ export function TrackPage({ store, orderId, navigate }) {
 
       <div className="sheet-body">
         <section className={`card track-hero${rejected ? " bad" : ""}`}>
-          <div className="track-icon">{rejected ? "❌" : order.status === "pending" ? "⏳" : "👨‍🍳"}</div>
+          <div className="track-icon">
+            {rejected ? "❌" : order.status === "pending" ? "⏳" : order.status === "dispatched" ? "🛵"
+              : order.status === "completed" ? "✅" : order.status === "food_ready" ? "🛍️" : "👨‍🍳"}
+          </div>
           <h2>{order.statusLabel}</h2>
           {rejected && order.rejectReason && <p className="muted">Reason: {order.rejectReason}</p>}
           {rejected && order.paid && (
@@ -91,7 +95,8 @@ export function TrackPage({ store, orderId, navigate }) {
             </p>
           )}
           {order.status === "pending" && <p className="muted">The restaurant will confirm your order shortly.</p>}
-          {!rejected && order.status !== "pending" && order.etaMins && (
+          {!rejected && ACTIVE.has(order.status) && order.status !== "pending" &&
+            !(order.mode === "pickup" && order.status === "food_ready") && order.etaMins && (
             <p className="muted">
               {order.mode === "delivery" ? "Arriving" : "Ready"} in about {order.etaMins} min
             </p>

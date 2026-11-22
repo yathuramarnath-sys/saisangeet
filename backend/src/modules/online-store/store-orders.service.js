@@ -356,12 +356,18 @@ const STATUS_LABEL = {
   accepted:   "Accepted — being prepared",
   rejected:   "Cancelled by restaurant",
   preparing:  "Being prepared",
+  food_ready: { pickup: "Ready for pickup", delivery: "Packed — rider on the way" },
   ready:      "Ready",
   dispatched: "Out for delivery",
   delivered:  "Delivered",
-  completed:  "Completed",
+  completed:  { pickup: "Picked up — enjoy your meal!", delivery: "Delivered — enjoy your meal!" },
   cancelled:  "Cancelled",
 };
+
+function statusLabel(status, mode) {
+  const l = STATUS_LABEL[status];
+  return typeof l === "object" ? (l[mode] || l.pickup) : (l || status);
+}
 
 function toCustomerView(order, outletName) {
   const m = order.meta || {};
@@ -369,7 +375,7 @@ function toCustomerView(order, outletName) {
     id:          order.id,
     orderNo:     order.orderId,
     status:      order.status,
-    statusLabel: STATUS_LABEL[order.status] || order.status,
+    statusLabel: statusLabel(order.status, m.mode),
     rejectReason: order.status === "rejected" ? (order.rejectReason || "") : "",
     mode:        m.mode,
     branchSlug:  m.branchSlug,

@@ -370,6 +370,42 @@ onlineOrdersRouter.post(
   })
 );
 
+/**
+ * POST /online-orders/:orderId/status — Plato online-store orders only.
+ * Moves the order forward after Food Ready: "dispatched" (out for delivery)
+ * and "completed" (delivered / picked up). The customer's tracking page follows.
+ */
+const STORE_FLOW = { accepted: 1, food_ready: 2, dispatched: 3, completed: 4 };
+onlineOrdersRouter.post(
+  "/:orderId/status",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const tenantId = req.user?.tenantId || "default";
+    const { outletId, status } = req.body || {};
+    if (!outletId) return res.status(400).json({ error: "outletId required" });
+    if (!["dispatched", "completed"].includes(status)) return res.status(400).json({ error: "status must be dispatched or completed" });
+
+    const current = getOnlineOrders(tenantId, outletId).find(o => o.id === req.params.orderId || o.orderId === req.params.orderId);
+    if (!current) return res.status(404).json({ error: "Order not found" });
+    if (current.platform !== "Store") return res.status(400).json({ error: "Only online-store orders use this action" });
+    if (status === "dispatched" && current.meta?.mode !== "delivery") return res.status(400).json({ error: "Pickup orders are not dispatched" });
+    if ((STORE_FLOW[current.status] || 0) >= STORE_FLOW[status] || !STORE_FLOW[current.status]) {
+      return res.status(409).json({ error: `Order is ${current.status}; it can't move to ${status}` });
+    }
+
+    const at = new Date().toISOString();
+    const updated = updateOnlineOrderStatus(tenantId, outletId, current.id, status,
+      status === "dispatched" ? { dispatchedAt: at } : { completedAt: at });
+
+    updateOnlineOrderInDB(updated.id, {
+      status,
+      meta: status === "dispatched" ? { dispatchedAt: at } : { completedAt: at },
+    }).catch(() => {});
+
+    res.json({ ok: true, order: updated });
+  })
+);
+
 /** POST /online-orders/webhook-secret/regenerate — generate/rotate secret */
 onlineOrdersRouter.post(
   "/webhook-secret/regenerate",
