@@ -249,7 +249,12 @@ onlineOrdersRouter.post(
     let dynoQueued = false;
 
     if (updated.platform === "Store") {
-      // Plato online-store order — no aggregator to notify
+      // Plato online-store order — no aggregator to notify. If paid online, the
+      // restaurant's share is transferred now that it has accepted (non-blocking).
+      if (updated.meta?.paymentStatus === "paid") {
+        const { settleForOrder } = require("../online-store/store-payments.service");
+        settleForOrder(tenantId, updated.id).catch(() => {});
+      }
     } else if (updated.source === "dyno") {
       // Dyno is a poll model — queue the action for its next /orders/status poll.
       queueDynoOrderAction(tenantId, outletId, {

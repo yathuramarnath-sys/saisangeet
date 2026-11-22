@@ -143,10 +143,9 @@ async function finalizePaid({ rzpOrderId, rzpPaymentId, io }) {
   if (io) io.to(`outlet:${tenantId}:${outletId}`).emit("online:order:new", { order, outletId });
   console.log(`[store-pay] paid + committed | tenant=${tenantId} | ${order.orderId} | ₹${order.total} | ${rzpPaymentId}`);
 
-  // Split to the restaurant in the background — never blocks the customer
-  settle(tenantId, rzpOrderId, rzpPaymentId).catch(err =>
-    console.error(`[store-pay] transfer failed | ${rzpPaymentId} | ${err.message}`)
-  );
+  // No transfer yet: the restaurant's share is sent only when it ACCEPTS the order
+  // (settleForOrder). A rejection before that refunds from Plato's account with
+  // nothing to pull back from the restaurant.
 
   return { status: "committed", tenantId, outletId, onlineOrderId: order.id, phone: record.phone };
 }
@@ -167,6 +166,27 @@ function linkedAccountFor(tenantId) {
 /** Restaurant share = amount − Razorpay fee (incl. GST) − Plato fee. */
 function restaurantShare(amountPaise, feePaise) {
   return Math.max(0, amountPaise - (Number(feePaise) || 0) - PLATO_FEE_PAISE);
+}
+
+/**
+ * Send the restaurant's share for an accepted online-paid order. Idempotent:
+ * does nothing for cash orders, unpaid / refunded payments, or a transfer
+ * already created. Never throws — failures are recorded for retry.
+ */
+async function settleForOrder(tenantId, onlineOrderId) {
+  const record = await repo.getStorePaymentByOnlineOrder(onlineOrderId);
+  if (!record || record.tenantId !== tenantId || record.status !== "paid") return { settled: false };
+  if (record.detail?.transfer?.status === "created") return { settled: true, already: true };
+  try {
+    await settle(tenantId, record.rzpOrderId, record.rzpPaymentId);
+    return { settled: true };
+  } catch (err) {
+    console.error(`[store-pay] transfer failed | ${record.rzpPaymentId} | ${err.message}`);
+    await repo.updateStorePayment(record.rzpOrderId, {
+      detail: { transfer: { status: "failed", error: err.message, at: new Date().toISOString() } },
+    });
+    return { settled: false, error: err.message };
+  }
 }
 
 async function settle(tenantId, rzpOrderId, rzpPaymentId) {
@@ -265,6 +285,7 @@ async function failedRefundsFor(tenantId) {
 }
 
 module.exports = {
+  settleForOrder,
   retryFailedRefunds,
   failedRefundsFor,
   isConfigured,
