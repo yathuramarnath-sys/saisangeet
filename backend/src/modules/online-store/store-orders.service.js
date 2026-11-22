@@ -124,7 +124,7 @@ async function getBranchMenu(branchSlug) {
       ...branchState(settings, hhmm),
       hours: settings.hours, minOrder: settings.minOrder,
       pickup: settings.pickup, delivery: settings.delivery, payment: effectivePayment(settings),
-      address: settings.address, phone: settings.phone,
+      address: settings.address, phone: settings.phone, location: settings.location,
     },
     categories: categories
       .filter(c => usedCats.has(c.id))

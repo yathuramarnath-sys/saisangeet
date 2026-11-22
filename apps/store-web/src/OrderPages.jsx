@@ -3,7 +3,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { api, session, rupees, save } from "./api";
+import { api, session, rupees, save, directionsUrl } from "./api";
 import { LoginBox } from "./MenuPage";
 
 const ACTIVE = new Set(["pending", "accepted", "preparing", "ready", "dispatched"]);
@@ -109,6 +109,9 @@ export function TrackPage({ store, orderId, navigate }) {
             {order.mode === "delivery" ? `🛵 Delivery to ${order.address}` : `🛍️ Pickup${branch?.address ? ` — ${branch.address}` : ""}`}
           </p>
           <p className="muted small">Placed {timeOf(order.receivedAt)}</p>
+          {order.mode === "pickup" && branch?.location && (
+            <a className="btn btn-outline" href={directionsUrl(branch.location)} target="_blank" rel="noreferrer">🧭 Get directions</a>
+          )}
           {branch?.phone && <a className="btn btn-outline" href={`tel:${branch.phone.replace(/\s/g, "")}`}>📞 Call restaurant</a>}
         </section>
 

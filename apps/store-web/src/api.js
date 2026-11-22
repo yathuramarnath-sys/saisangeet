@@ -108,6 +108,11 @@ export function prettyPhone(p) {
   return d.length === 12 ? `+${d.slice(0, 2)} ${d.slice(2, 7)} ${d.slice(7)}` : p ? `+${d}` : "";
 }
 
+/** Google Maps navigation to the shop (opens the Maps app on phones). */
+export function directionsUrl(location) {
+  return location ? `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}` : null;
+}
+
 /** "13:30" → "1:30 pm" */
 export function prettyTime(hhmm) {
   if (!hhmm) return "";

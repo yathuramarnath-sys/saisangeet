@@ -15305,3 +15305,12 @@ button.inv-toggle:focus-visible {
   .os-branch-link { grid-template-columns: 1fr; }
   .os-qr { grid-column: 1; grid-row: auto; align-items: flex-start; }
 }
+
+.os-location { display: flex; flex-direction: column; gap: 8px; border: 1px dashed var(--line-strong); border-radius: 12px; padding: 12px; }
+.os-location-title { font-size: 12px; font-weight: 600; color: var(--muted); }
+.os-location-set { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; }
+.os-location-set a { color: var(--accent); font-size: 13px; }
+.os-link-btn { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 700; font-size: 13px; cursor: pointer; align-self: flex-start; }
+.os-link-btn:disabled { opacity: .5; cursor: default; }
+.os-loc-error { color: #b91c1c; font-size: 12px; font-weight: 600; }
+.os-refunds { border-color: #fca5a5; background: #fff7f7; }

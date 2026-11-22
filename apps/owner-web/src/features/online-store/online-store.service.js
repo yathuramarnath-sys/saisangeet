@@ -23,3 +23,8 @@ export function verifyCustomDomain() {
 export function removeCustomDomain() {
   return api.delete("/online-store/domain");
 }
+
+/** Google Maps link or "lat, lng" → { lat, lng } */
+export function resolveShopLocation(input) {
+  return api.post("/online-store/location/resolve", { input });
+}

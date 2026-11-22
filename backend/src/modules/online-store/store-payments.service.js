@@ -210,8 +210,9 @@ async function refundForOrder(tenantId, outletId, onlineOrderId) {
     });
   } catch (err) {
     // Keep it visible for retry — a customer's money must never be forgotten
+    const attempts = (record.detail?.refund?.attempts || 0) + 1;
     await repo.updateStorePayment(record.rzpOrderId, {
-      detail: { refund: { status: "failed", error: err.message, at: new Date().toISOString() } },
+      detail: { refund: { status: "failed", error: err.message, attempts, at: new Date().toISOString() } },
     });
     throw err;
   }
@@ -231,7 +232,41 @@ async function refundForOrder(tenantId, outletId, onlineOrderId) {
   return { refunded: true, refundId: refund.id };
 }
 
+const MAX_REFUND_ATTEMPTS = 12;   // ~3 hours at a 15-minute interval, then owner must act
+
+/** Retry refunds that failed (called by the background job). */
+async function retryFailedRefunds() {
+  if (!isConfigured()) return { retried: 0, refunded: 0 };
+  const failed = await repo.listFailedRefunds();
+  let retried = 0, refunded = 0;
+  for (const p of failed) {
+    if ((p.detail?.refund?.attempts || 0) >= MAX_REFUND_ATTEMPTS || !p.onlineOrderId) continue;
+    retried++;
+    const r = await refundForOrder(p.tenantId, p.outletId, p.onlineOrderId).catch(() => ({ refunded: false }));
+    if (r.refunded) refunded++;
+  }
+  if (retried) console.log(`[store-pay] refund retry: ${refunded}/${retried} refunded`);
+  return { retried, refunded };
+}
+
+/** Failed refunds for one restaurant, for the owner dashboard. */
+async function failedRefundsFor(tenantId) {
+  const rows = await repo.listFailedRefunds(tenantId);
+  return rows.map(p => ({
+    onlineOrderId: p.onlineOrderId,
+    paymentId:     p.rzpPaymentId,
+    amount:        p.amountPaise / 100,
+    customerPhone: p.phone,
+    attempts:      p.detail?.refund?.attempts || 0,
+    gaveUp:        (p.detail?.refund?.attempts || 0) >= MAX_REFUND_ATTEMPTS,
+    error:         p.detail?.refund?.error || "",
+    since:         p.detail?.refund?.at || null,
+  }));
+}
+
 module.exports = {
+  retryFailedRefunds,
+  failedRefundsFor,
   isConfigured,
   createPayment,
   verifyCheckoutSignature,

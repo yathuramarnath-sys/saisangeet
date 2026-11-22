@@ -19,6 +19,7 @@ import {
   connectCustomDomain,
   verifyCustomDomain,
   removeCustomDomain,
+  resolveShopLocation,
 } from "./online-store.service";
 
 // ─── small helpers ────────────────────────────────────────────────────────────
@@ -244,6 +245,70 @@ function WhatsAppCard({ mode, onChange }) {
   );
 }
 
+// ─── Shop location (Google Maps pin) ─────────────────────────────────────────
+
+function ShopLocation({ location, onChange }) {
+  const [input, setInput] = useState("");
+  const [busy, setBusy]   = useState("");
+  const [error, setError] = useState("");
+
+  async function fromLink() {
+    setBusy("link"); setError("");
+    try {
+      onChange(await resolveShopLocation(input));
+      setInput("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function fromDevice() {
+    if (!navigator.geolocation) return setError("This browser can't share location — paste a Google Maps link instead.");
+    setBusy("gps"); setError("");
+    navigator.geolocation.getCurrentPosition(
+      pos => { onChange({ lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6) }); setBusy(""); },
+      ()  => { setError("Location permission denied — paste a Google Maps link instead."); setBusy(""); },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  }
+
+  const mapsUrl = location && `https://www.google.com/maps?q=${location.lat},${location.lng}`;
+
+  return (
+    <div className="os-location">
+      <span className="os-location-title">Shop location on Google Maps</span>
+      {location ? (
+        <div className="os-location-set">
+          <span>📍 {location.lat}, {location.lng}</span>
+          <a href={mapsUrl} target="_blank" rel="noreferrer">Check on Google Maps</a>
+          <button type="button" className="os-link-btn" onClick={() => onChange(null)}>Change</button>
+        </div>
+      ) : (
+        <>
+          <div className="os-inline">
+            <input
+              className="os-text"
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              placeholder="Paste Google Maps link of your shop (Share → Copy link)"
+            />
+            <button type="button" className="primary-btn" disabled={!input.trim() || busy === "link"} onClick={fromLink}>
+              {busy === "link" ? "Finding…" : "Set"}
+            </button>
+          </div>
+          <button type="button" className="os-link-btn" disabled={busy === "gps"} onClick={fromDevice}>
+            {busy === "gps" ? "Getting location…" : "📡 I'm at the shop — use my current location"}
+          </button>
+        </>
+      )}
+      {error && <small className="os-loc-error">{error}</small>}
+      <small className="os-hint">Customers get "Get directions" for pickup. Delivery distance is measured from here.</small>
+    </div>
+  );
+}
+
 // ─── Branch settings ──────────────────────────────────────────────────────────
 
 function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
@@ -297,9 +362,10 @@ function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
             </label>
           </div>
           <label className="os-field">
-            <span>Pickup address</span>
-            <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Shop address with landmark" />
+            <span>Shop address (typed)</span>
+            <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Door no, street, area, landmark" />
           </label>
+          <ShopLocation location={s.location} onChange={location => set({ location })} />
           <small className="os-hint">Category timings (Breakfast, Lunch…) come from Menu &amp; Categories.</small>
 
           <div className="os-modes">
@@ -424,6 +490,33 @@ export function OnlineStorePage() {
                 {draft.enabled ? "Turn off" : "Turn on online orders"}
               </button>
             </section>
+
+            {overview.payments?.failedRefunds?.length > 0 && (
+              <section className="os-card os-refunds">
+                <div className="os-card-head">
+                  <h3>⚠️ Refunds needing attention</h3>
+                  <p>
+                    These customers paid online but their order was cancelled and Razorpay refused the refund.
+                    Plato retries automatically every 15 minutes.
+                  </p>
+                </div>
+                <table className="os-dns">
+                  <thead><tr><th>Payment</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {overview.payments.failedRefunds.map(r => (
+                      <tr key={r.paymentId}>
+                        <td><code>{r.paymentId}</code></td>
+                        <td>+{r.customerPhone}</td>
+                        <td>₹{r.amount}</td>
+                        <td>{r.gaveUp
+                          ? "Stopped retrying — refund it from the Razorpay dashboard"
+                          : `Retrying (attempt ${r.attempts}) — ${r.error}`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
 
             <StoreLinkCard overview={overview} onOverview={applyOverview} setError={setError} />
 

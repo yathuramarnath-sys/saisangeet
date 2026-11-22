@@ -42,6 +42,7 @@ const {
   onlinePaymentsReady,
 } = require("./online-store.service");
 const domains = require("./domains.service");
+const { resolveLocation } = require("./location.service");
 const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
 const {
   getBranchMenu,
@@ -101,6 +102,8 @@ async function buildOverview(tenantId) {
     payments: {
       ready:         onlinePaymentsReady(),
       linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
+      // Customers still owed money (Razorpay refund failed) — retried automatically every 15 min
+      failedRefunds: await payments.failedRefundsFor(tenantId).catch(() => []),
     },
   };
 }
@@ -203,6 +206,15 @@ onlineStoreRouter.post("/domain/verify", requireAuth, canManage, asyncHandler(as
     return res.status(502).json({ message: err.message });
   }
   res.json(await buildOverview(tenantId));
+}));
+
+/** POST /online-store/location/resolve — { input: Google Maps link | "lat, lng" } → { lat, lng } */
+onlineStoreRouter.post("/location/resolve", requireAuth, canManage, asyncHandler(async (req, res) => {
+  try {
+    res.json(await resolveLocation(req.body?.input));
+  } catch (err) {
+    badRequest(res, err);
+  }
 }));
 
 onlineStoreRouter.delete("/domain", requireAuth, canManage, asyncHandler(async (req, res) => {

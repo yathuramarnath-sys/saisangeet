@@ -38,6 +38,14 @@ const num  = (v, d = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Numbe
 const bool = (v, d)     => (v === undefined ? d : Boolean(v));
 const time = (v, d)     => (TIME_RE.test(String(v || "")) ? String(v) : d);
 
+/** { lat, lng } when both are valid coordinates, else null. */
+function cleanLocation(loc) {
+  const lat = Number(loc?.lat), lng = Number(loc?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (lat === 0 && lng === 0) return null;
+  return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+}
+
 function normalizeOutletSettings(raw = {}, outlet = {}) {
   const d = OUTLET_DEFAULTS;
   return {
@@ -45,6 +53,7 @@ function normalizeOutletSettings(raw = {}, outlet = {}) {
     slug:     slugify(raw.slug || outlet.city || outlet.name || ""),
     paused:   bool(raw.paused, d.paused),
     address:  String(raw.address || "").trim().slice(0, 300),
+    location: cleanLocation(raw.location),          // shop pin — directions + delivery distance
     phone:    String(raw.phone   || "").replace(/[^\d+ ]/g, "").slice(0, 20),
     hours: {
       open:  time(raw.hours?.open,  d.hours.open),
@@ -179,6 +188,7 @@ function getPublicStore(slug, restaurantName) {
       name:     outlet.name,
       city:     outlet.city || "",
       address:  s.address,
+      location: s.location,
       phone:    s.phone,
       openNow:  !s.paused && isOpenAt(s.hours, hhmm),
       paused:   s.paused,

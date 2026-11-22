@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay } from "./api";
+import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay, directionsUrl } from "./api";
 import { BrandMark } from "./App";
 
 // ── cart (per brand + branch, in localStorage) ────────────────────────────────
@@ -319,6 +319,11 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
               Collect from <strong>{branch.name}</strong>{menu.branch.address ? ` — ${menu.branch.address}` : ""}.
               Ready in about {menu.branch.pickup.prepMins} min.
             </p>
+          )}
+          {mode === "pickup" && menu.branch.location && (
+            <a className="btn btn-outline directions-btn" href={directionsUrl(menu.branch.location)} target="_blank" rel="noreferrer">
+              🧭 Get directions
+            </a>
           )}
           <label className="field">
             <span>Your name</span>

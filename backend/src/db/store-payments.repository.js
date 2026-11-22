@@ -126,7 +126,27 @@ async function updateStorePayment(rzpOrderId, { status, onlineOrderId, detail })
   );
 }
 
+/**
+ * Paid payments whose refund failed (customer still owed money).
+ * @param {string|null} tenantId — null = all tenants (retry job)
+ */
+async function listFailedRefunds(tenantId = null) {
+  if (!isDatabaseEnabled()) {
+    return [...memory.values()].filter(p =>
+      p.status === "paid" && p.detail?.refund?.status === "failed" && (!tenantId || p.tenantId === tenantId));
+  }
+  const { rows } = await query(
+    `SELECT * FROM store_payments
+      WHERE status = 'paid' AND detail->'refund'->>'status' = 'failed'
+        AND ($1::text IS NULL OR tenant_id = $1)
+      ORDER BY updated_at`,
+    [tenantId]
+  );
+  return rows.map(fromRow);
+}
+
 module.exports = {
+  listFailedRefunds,
   ensureStorePaymentsTable,
   createStorePayment,
   getStorePayment,
