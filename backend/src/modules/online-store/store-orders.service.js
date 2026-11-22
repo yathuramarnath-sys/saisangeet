@@ -17,6 +17,7 @@ const { fetchMenuItems }    = require("../menu/menu.service");
 const { addOnlineOrder, getOnlineOrders } = require("../online-orders/online-orders.store");
 const { getOnlineOrderById, listOnlineOrdersForCustomer } = require("../../db/online-orders.repository");
 const { getStoreSettings, isOpenAt } = require("./online-store.service");
+const { rememberFromOrder } = require("./store-customers.service");
 
 const HIDDEN_STATUSES = new Set(["hidden", "draft", "inactive", "archived", "disabled"]);
 const MAX_QTY   = 50;
@@ -251,6 +252,14 @@ async function placeOrder(tenantId, branchSlug, phone, body = {}) {
   if (quote.packing > 0)     extraLines.push({ name: "Packing charge",  price: quote.packing,     quantity: 1, isCharge: true });
   if (quote.deliveryFee > 0) extraLines.push({ name: "Delivery charge", price: quote.deliveryFee, quantity: 1, isCharge: true });
 
+  // Remember details for next time + count the order (shown to the POS as "Regular")
+  const lat = Number.isFinite(Number(body.lat)) ? Number(body.lat) : null;
+  const lng = Number.isFinite(Number(body.lng)) ? Number(body.lng) : null;
+  const regular = await rememberFromOrder(tenantId, phone, {
+    name, mode: quote.mode, address, landmark, lat, lng, notes,
+    addressId: body.addressId, addressLabel: body.addressLabel,
+  });
+
   const fullAddress = [address, landmark && `Landmark: ${landmark}`].filter(Boolean).join(", ");
   const order = addOnlineOrder(tenantId, outlet.id, {
     platform: "Store",
@@ -273,6 +282,8 @@ async function placeOrder(tenantId, branchSlug, phone, body = {}) {
       packing:       quote.packing,
       tax:           quote.tax,
       deliveryFee:   quote.deliveryFee,
+      location:      quote.mode === "delivery" && lat !== null && lng !== null ? { lat, lng } : null,
+      customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
     },
   });
   return { order, outletId: outlet.id, quote };

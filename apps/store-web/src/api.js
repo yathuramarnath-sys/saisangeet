@@ -81,6 +81,8 @@ export const api = {
   placeOrder:(slug, branch, body) => request(`/${slug}/${branch}/orders`, { method: "POST", body, auth: true }),
   order:     (slug, id)           => request(`/${slug}/orders/${id}`, { auth: true }),
   myOrders:  (slug)               => request(`/${slug}/me/orders`, { auth: true }),
+  me:        (slug)               => request(`/${slug}/me`, { auth: true }),
+  saveMe:    (slug, body)         => request(`/${slug}/me`, { method: "PUT", body, auth: true }),
 };
 
 export const rupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;

@@ -18,6 +18,7 @@
  *   POST   /:slug/:branch/orders        — place order (customer token) → POS Online Orders
  *   GET    /:slug/orders/:id            — track one order (customer token, own orders only)
  *   GET    /:slug/me/orders             — order history (customer token)
+ *   GET    /:slug/me · PUT /:slug/me    — saved name, addresses, usual notes + usual items
  */
 
 const express = require("express");
@@ -47,6 +48,7 @@ const {
   listCustomerOrders,
 } = require("./store-orders.service");
 const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
+const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
 const {
   saveStoreDomain,
   deleteStoreDomain,
@@ -274,6 +276,17 @@ storePublicRouter.get("/:slug/orders/:id", requireCustomer, withStore, asyncHand
 storePublicRouter.get("/:slug/me/orders", requireCustomer, withStore, asyncHandler(async (req, res) => {
   const { tenantId } = req.storeTenant;
   res.json(await runWithTenant(tenantId, () => listCustomerOrders(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.get("/:slug/me", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  res.json(await runWithTenant(tenantId, () => getCustomerProfile(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.put("/:slug/me", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  await runWithTenant(tenantId, () => updateCustomerProfile(tenantId, req.customer.phone, req.body || {}));
+  res.json(await runWithTenant(tenantId, () => getCustomerProfile(tenantId, req.customer.phone)));
 }));
 
 storePublicRouter.get("/:slug/:branch/menu", withStore, asyncHandler(async (req, res) => {

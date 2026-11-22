@@ -197,6 +197,11 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                     <div className="oo-customer">
                       <span className="oo-cust-name">👤 {order.customer?.name}</span>
                       {order.customer?.phone && <span className="oo-cust-phone">{order.customer.phone}</span>}
+                      {order.meta?.customerOrderCount > 0 && (
+                        <span className="oo-cust-phone">
+                          {order.meta.customerOrderCount === 1 ? "🆕 First order" : `⭐ Regular · ${order.meta.customerOrderCount} orders`}
+                        </span>
+                      )}
                       {order.customer?.address && (
                         <span className="oo-cust-addr">📍 {order.customer.address}</span>
                       )}
@@ -206,7 +211,10 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                     <div className="oo-items">
                       {order.items.map((item, i) => (
                         <div key={i} className="oo-item-row">
-                          <span>{item.name} × {item.quantity}</span>
+                          <span>
+                            {item.name} × {item.quantity}
+                            {item.note && <em className="oo-item-note"> — {item.note}</em>}
+                          </span>
                           <span>₹{item.price * item.quantity}</span>
                         </div>
                       ))}

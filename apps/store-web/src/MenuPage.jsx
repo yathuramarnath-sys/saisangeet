@@ -149,12 +149,34 @@ export function LoginBox({ onDone }) {
 
 // ── checkout sheet ───────────────────────────────────────────────────────────
 
-function Checkout({ store, branch, menu, cart, setQty, mode, setMode, onClose, onPlaced }) {
+const NEW_ADDRESS = "new";
+
+function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, onLogin, onLogout, onClose, onPlaced }) {
   const [quote, setQuote]     = useState(null);
   const [quoting, setQuoting] = useState(false);
-  const [profile, setProfile] = useState(session.profile);
+  const [profile, setProfile] = useState(() => ({ addressLabel: "Home", ...session.profile }));
   const [notes, setNotes]     = useState("");
-  const [loggedIn, setLoggedIn] = useState(!!session.token);
+  const [addressId, setAddressId] = useState(NEW_ADDRESS);
+  const loggedIn = !!customer || !!session.token;
+
+  // Saved details fill in automatically once the profile arrives
+  useEffect(() => {
+    if (!customer) return;
+    setProfile(p => ({ ...p, name: p.name || customer.name || "" }));
+    setNotes(n => n || customer.preferences?.notes || "");
+    const first = customer.addresses?.[0];
+    if (first) chooseAddress(first);
+  }, [customer]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  function chooseAddress(a) {
+    if (a === NEW_ADDRESS) {
+      setAddressId(NEW_ADDRESS);
+      setProfile(p => ({ ...p, address: "", landmark: "", lat: null, lng: null, addressLabel: "Other" }));
+      return;
+    }
+    setAddressId(a.id);
+    setProfile(p => ({ ...p, address: a.address, landmark: a.landmark || "", lat: a.lat, lng: a.lng, addressLabel: a.label }));
+  }
   const [placing, setPlacing] = useState(false);
   const [error, setError]     = useState("");
 
@@ -180,15 +202,18 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, onClose, o
 
   async function place() {
     setPlacing(true); setError("");
-    session.saveProfile(profile);
+    session.saveProfile({ name: profile.name, address: profile.address, landmark: profile.landmark });
     try {
       const order = await api.placeOrder(store.slug, branch.slug, {
         mode, items, payment: "cash", notes,
         name: profile.name, address: profile.address, landmark: profile.landmark,
+        lat: profile.lat, lng: profile.lng,
+        addressId: addressId === NEW_ADDRESS ? undefined : addressId,
+        addressLabel: profile.addressLabel,
       });
       onPlaced(order);
     } catch (err) {
-      if (err.status === 401) setLoggedIn(false);
+      if (err.status === 401) onLogout();
       setError(err.message);
     } finally {
       setPlacing(false);
@@ -259,8 +284,31 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, onClose, o
             <span>Your name</span>
             <input value={profile.name} onChange={set("name")} autoComplete="name" maxLength={60} />
           </label>
-          {needsAddress && (
+          {needsAddress && customer?.addresses?.length > 0 && (
+            <div className="saved-addresses" role="radiogroup" aria-label="Saved addresses">
+              {customer.addresses.map(a => (
+                <button key={a.id} type="button" role="radio" aria-checked={addressId === a.id}
+                  className={`addr-card${addressId === a.id ? " selected" : ""}`} onClick={() => chooseAddress(a)}>
+                  <strong>{a.label === "Home" ? "🏠" : a.label === "Work" ? "🏢" : "📍"} {a.label}</strong>
+                  <span>{a.address}{a.landmark ? ` · ${a.landmark}` : ""}</span>
+                </button>
+              ))}
+              <button type="button" role="radio" aria-checked={addressId === NEW_ADDRESS}
+                className={`addr-card add${addressId === NEW_ADDRESS ? " selected" : ""}`} onClick={() => chooseAddress(NEW_ADDRESS)}>
+                <strong>＋ New address</strong>
+              </button>
+            </div>
+          )}
+          {needsAddress && addressId === NEW_ADDRESS && (
             <>
+              <div className="label-chips" role="radiogroup" aria-label="Save address as">
+                {["Home", "Work", "Other"].map(l => (
+                  <button key={l} type="button" role="radio" aria-checked={profile.addressLabel === l}
+                    className={profile.addressLabel === l ? "on" : ""} onClick={() => setProfile(p => ({ ...p, addressLabel: l }))}>
+                    {l}
+                  </button>
+                ))}
+              </div>
               <label className="field">
                 <span>Full address</span>
                 <textarea rows={2} value={profile.address} onChange={set("address")} autoComplete="street-address"
@@ -279,10 +327,10 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, onClose, o
           {loggedIn ? (
             <p className="logged-in">
               ✅ {prettyPhone(session.phone)}
-              <button type="button" className="btn btn-link" onClick={() => { session.clear(); setLoggedIn(false); }}>Change</button>
+              <button type="button" className="btn btn-link" onClick={onLogout}>Change</button>
             </p>
           ) : (
-            <LoginBox onDone={() => setLoggedIn(true)} />
+            <LoginBox onDone={onLogin} />
           )}
         </section>
 
@@ -325,6 +373,21 @@ export function MenuPage({ store, branch, navigate }) {
   const [activeCat, setActiveCat] = useState("");
   const { cart, setQty, clear } = useCart(store.slug, branch.slug);
   const sectionRefs = useRef({});
+  const [customer, setCustomer] = useState(null);   // saved profile (logged in only)
+
+  const loadCustomer = () => {
+    if (!session.token) return;
+    api.me(store.slug)
+      .then(setCustomer)
+      .catch(err => { if (err.status === 401) setCustomer(null); });
+  };
+  useEffect(loadCustomer, [store.slug]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Start in the customer's usual mode (pickup / delivery) when this branch offers it
+  const preferredMode = customer?.preferences?.mode;
+  useEffect(() => {
+    if (preferredMode && menu?.branch?.[preferredMode]?.enabled) setMode(preferredMode);
+  }, [preferredMode, menu]);
 
   useEffect(() => {
     api.menu(store.slug, branch.slug)
@@ -353,6 +416,20 @@ export function MenuPage({ store, branch, navigate }) {
       }))
       .filter(c => c.items.length);
   }, [menu, search, vegOnly]);
+
+  const usualItems = useMemo(() => {
+    if (!menu || !customer?.usualItemIds?.length || search) return [];
+    const byId = Object.fromEntries(menu.items.map(i => [i.id, i]));
+    return customer.usualItemIds.map(id => byId[id]).filter(i => i && i.available && (!vegOnly || i.veg)).slice(0, 4);
+  }, [menu, customer, search, vegOnly]);
+
+  const lastOrder = customer?.lastOrder?.branchSlug === branch.slug ? customer.lastOrder : null;
+
+  function repeatLast() {
+    const avail = new Set(menu.items.filter(i => i.available).map(i => i.id));
+    lastOrder.items.forEach(i => { if (avail.has(i.menuItemId)) setQty(i.menuItemId, (cart[i.menuItemId] || 0) + i.qty); });
+    setShowCart(true);
+  }
 
   if (error) {
     return (
@@ -419,6 +496,30 @@ export function MenuPage({ store, branch, navigate }) {
       </nav>
 
       <main className="menu">
+        {customer?.name && !search && (
+          <section className="welcome">
+            <p>👋 Welcome back, <strong>{customer.name.split(" ")[0]}</strong></p>
+            {lastOrder && b.open && (
+              <button type="button" className="repeat-btn" onClick={repeatLast}>
+                <span>
+                  <strong>Repeat last order</strong>
+                  <small>{lastOrder.items.map(i => `${i.qty} × ${i.name}`).join(", ")}</small>
+                </span>
+                <span aria-hidden>↻</span>
+              </button>
+            )}
+          </section>
+        )}
+        {usualItems.length > 0 && (
+          <section className="cat-section">
+            <h3>⭐ Your usual</h3>
+            <ul className="items">
+              {usualItems.map(i => (
+                <ItemRow key={i.id} item={i} qty={cart[i.id] || 0} onQty={q => setQty(i.id, q)} canOrder={b.open} />
+              ))}
+            </ul>
+          </section>
+        )}
         {sections.length === 0 && <p className="muted center">No items match “{search}”.</p>}
         {sections.map(c => (
           <section key={c.id} ref={el => { sectionRefs.current[c.id] = el; }} className="cat-section">
@@ -449,6 +550,9 @@ export function MenuPage({ store, branch, navigate }) {
         <Checkout
           store={store} branch={branch} menu={menu} cart={cart} setQty={setQty}
           mode={mode} setMode={setMode}
+          customer={customer}
+          onLogin={loadCustomer}
+          onLogout={() => { session.clear(); setCustomer(null); }}
           onClose={() => setShowCart(false)}
           onPlaced={order => { clear(); navigate(`/order/${order.id}`); }}
         />
