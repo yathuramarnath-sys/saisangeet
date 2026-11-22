@@ -28,7 +28,7 @@ const OUTLET_DEFAULTS = {
   minOrder:   0,
   pickup:     { enabled: true,  prepMins: 20 },
   delivery:   { enabled: false, charge: 0, freeAbove: 0, radiusKm: 5, etaMins: 30 },
-  payment:    { online: true, cash: false },
+  payment:    { online: false, cash: true },   // online (PhonePe) arrives in Phase 3
   autoAccept: false,
 };
 

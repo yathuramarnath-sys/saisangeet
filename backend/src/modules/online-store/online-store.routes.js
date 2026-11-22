@@ -11,7 +11,13 @@
  *   DELETE /domain            — disconnect the custom domain
  *
  * PUBLIC (no JWT, mounted at /public/store):
- *   GET    /resolve?host=     — hostname (or ?slug=) → brand + enabled branches
+ *   GET    /resolve?host=               — hostname (or ?slug=) → brand + enabled branches
+ *   POST   /otp/send · /otp/verify      — customer phone login → customer token
+ *   GET    /:slug/:branch/menu          — branch menu with timings / sold out
+ *   POST   /:slug/:branch/quote         — server-side cart pricing
+ *   POST   /:slug/:branch/orders        — place order (customer token) → POS Online Orders
+ *   GET    /:slug/orders/:id            — track one order (customer token, own orders only)
+ *   GET    /:slug/me/orders             — order history (customer token)
  */
 
 const express = require("express");
@@ -32,6 +38,15 @@ const {
   getPublicStore,
 } = require("./online-store.service");
 const domains = require("./domains.service");
+const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
+const {
+  getBranchMenu,
+  quoteCart,
+  placeOrder,
+  getCustomerOrder,
+  listCustomerOrders,
+} = require("./store-orders.service");
+const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
 const {
   saveStoreDomain,
   deleteStoreDomain,
@@ -219,6 +234,76 @@ storePublicRouter.get("/resolve", asyncHandler(async (req, res) => {
 
   res.set("Cache-Control", "public, max-age=30");
   res.json(store);
+}));
+
+// ── Customer login ────────────────────────────────────────────────────────────
+
+storePublicRouter.post("/otp/send", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(await sendOtp(req.body?.phone));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+storePublicRouter.post("/otp/verify", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(verifyOtp(req.body?.phone, req.body?.code));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+// ── Brand-scoped routes: resolve :slug → tenant once ──────────────────────────
+
+/** Middleware: :slug → req.storeTenant ({ tenantId, slug, restaurantName }) or 404 */
+const withStore = asyncHandler(async (req, res, next) => {
+  const found = await resolveStoreTenant({ slug: req.params.slug });
+  if (!found) return res.status(404).json({ message: "Store not found" });
+  req.storeTenant = found;
+  next();
+});
+
+storePublicRouter.get("/:slug/orders/:id", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const order = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, req.params.id, req.customer.phone));
+  if (!order) return res.status(404).json({ message: "Order not found" });
+  res.json(order);
+}));
+
+storePublicRouter.get("/:slug/me/orders", requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  res.json(await runWithTenant(tenantId, () => listCustomerOrders(tenantId, req.customer.phone)));
+}));
+
+storePublicRouter.get("/:slug/:branch/menu", withStore, asyncHandler(async (req, res) => {
+  const menu = await runWithTenant(req.storeTenant.tenantId, () => getBranchMenu(req.params.branch));
+  if (!menu) return res.status(404).json({ message: "This branch is not taking online orders." });
+  res.set("Cache-Control", "public, max-age=20");
+  res.json(menu);
+}));
+
+storePublicRouter.post("/:slug/:branch/quote", storeOrderLimiter, withStore, asyncHandler(async (req, res) => {
+  res.json(await runWithTenant(req.storeTenant.tenantId, () => quoteCart(req.params.branch, req.body || {})));
+}));
+
+storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const result = await runWithTenant(tenantId, () =>
+    placeOrder(tenantId, req.params.branch, req.customer.phone, req.body || {})
+  );
+  if (result.errors) return res.status(400).json({ message: result.errors[0], errors: result.errors });
+
+  const io = req.app.locals.io;
+  if (io) {
+    io.to(`outlet:${tenantId}:${result.outletId}`).emit("online:order:new", {
+      order: result.order,
+      outletId: result.outletId,
+    });
+  }
+  console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
+  const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
+  res.status(201).json(view);
 }));
 
 module.exports = { onlineStoreRouter, storePublicRouter, resolveStoreTenant };

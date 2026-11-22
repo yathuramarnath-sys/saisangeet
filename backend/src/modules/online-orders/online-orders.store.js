@@ -35,7 +35,8 @@ function addOnlineOrder(tenantId, outletId, raw) {
       name:     i.name,
       price:    Number(i.price) || 0,
       quantity: Number(i.quantity) || 1,
-      note:     i.note || ""
+      note:     i.note || "",
+      isCharge: i.isCharge === true,      // packing / delivery line — not sent to kitchen
     })),
     total:      Number(raw.total) || 0,
     etaMin:     Number(raw.etaMin) || null,

@@ -1953,7 +1953,9 @@ export default function App() {
       price:      item.price,
       quantity:   item.quantity,
       sentToKot:  true,   // auto-sent
-      note:       onlineOrder.notes || ""
+      isCharge:   item.isCharge === true,   // Store packing / delivery line
+      // Keep the customer's per-item note (Store orders) alongside the order note
+      note:       [item.note, onlineOrder.notes].filter(Boolean).join(" · ")
     }));
 
     const newOrder = {
@@ -1978,7 +1980,7 @@ export default function App() {
       outletId:    outlet?.id,
       tableId:     ticketId,
       tableNumber: onlineOrder.orderId,
-      items:       posItems
+      items:       posItems.filter(i => !i.isCharge)   // kitchen doesn't need charge lines
     }).catch(() => {});
 
     showToast(`✓ ${onlineOrder.platform} order accepted · KOT sent`);

@@ -63,4 +63,30 @@ const generalLimiter = rateLimit({
   keyGenerator: cloudflareKeyGenerator,
 });
 
-module.exports = { authLimiter, linkCodeLimiter, generalLimiter };
+/**
+ * Online store — OTP send / verify (public)
+ * 10 attempts per 15 minutes per IP (per-phone limits live in store-auth.service)
+ */
+const storeOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler,
+  keyGenerator: cloudflareKeyGenerator,
+});
+
+/**
+ * Online store — quote + place order (public, customer token for orders)
+ * 60 requests per 10 minutes per IP
+ */
+const storeOrderLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler,
+  keyGenerator: cloudflareKeyGenerator,
+});
+
+module.exports = { authLimiter, linkCodeLimiter, generalLimiter, storeOtpLimiter, storeOrderLimiter };

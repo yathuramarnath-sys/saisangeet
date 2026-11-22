@@ -331,10 +331,10 @@ function BranchCard({ outlet, s, url, onChange }) {
           )}
 
           <div className="os-grid">
-            <Toggle checked={s.payment.online} onChange={v => setIn("payment", { online: v })}
-              label="Online payment" hint="UPI, cards (PhonePe)" />
+            <Toggle checked={false} onChange={() => {}}
+              label="Online payment" hint="UPI, cards (PhonePe) — coming soon" />
             <Toggle checked={s.payment.cash} onChange={v => setIn("payment", { cash: v })}
-              label="Cash / pay at counter" />
+              label="Cash / pay at counter" hint="Pay on pickup or on delivery" />
             <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
               label="Auto-accept orders" hint="KOT goes to kitchen without tapping Accept" />
           </div>

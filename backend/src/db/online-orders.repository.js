@@ -104,7 +104,42 @@ async function loadRecentOnlineOrders(sinceHours = 48) {
   }
 }
 
+/** One order by id, scoped to a tenant. */
+async function getOnlineOrderById(tenantId, id) {
+  if (!isDatabaseEnabled()) return null;
+  try {
+    const { rows } = await query(
+      `SELECT outlet_id, order_data FROM online_orders WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, id]
+    );
+    return rows[0] ? { outletId: rows[0].outlet_id, order: rows[0].order_data } : null;
+  } catch (err) {
+    console.error("[online-orders.repo] SELECT by id error:", err.message);
+    return null;
+  }
+}
+
+/** A store customer's recent orders (newest first), matched on meta.customerPhone. */
+async function listOnlineOrdersForCustomer(tenantId, phone, limit = 20) {
+  if (!isDatabaseEnabled()) return [];
+  try {
+    const { rows } = await query(
+      `SELECT outlet_id, order_data FROM online_orders
+        WHERE tenant_id = $1 AND platform = 'Store'
+          AND order_data->'meta'->>'customerPhone' = $2
+        ORDER BY received_at DESC LIMIT $3`,
+      [tenantId, phone, limit]
+    );
+    return rows.map(r => ({ outletId: r.outlet_id, order: r.order_data }));
+  } catch (err) {
+    console.error("[online-orders.repo] SELECT by customer error:", err.message);
+    return [];
+  }
+}
+
 module.exports = {
+  getOnlineOrderById,
+  listOnlineOrdersForCustomer,
   ensureOnlineOrdersTable,
   upsertOnlineOrder,
   loadRecentOnlineOrders,
