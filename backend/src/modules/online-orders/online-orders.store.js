@@ -3,7 +3,12 @@
  * In-memory store for pending/accepted/rejected online orders per tenant.
  * Orders live here until the POS cashier accepts or rejects them.
  * Accepted orders move to the main operations flow (POS creates KOT).
+ *
+ * Every change is written through to Postgres (online_orders table) and the
+ * store is re-warmed on startup, so orders survive restarts / redeploys.
  */
+
+const { upsertOnlineOrder, loadRecentOnlineOrders } = require("../../db/online-orders.repository");
 
 // Map<tenantId, Map<outletId, OnlineOrder[]>>
 const store = new Map();
@@ -26,6 +31,7 @@ function addOnlineOrder(tenantId, outletId, raw) {
     orderId:    raw.orderId   || raw.id,
     customer:   raw.customer  || { name: "Guest", phone: "", address: "" },
     items:      (raw.items    || []).map(i => ({
+      menuItemId: i.menuItemId || null,   // set for Store orders → real POS item
       name:     i.name,
       price:    Number(i.price) || 0,
       quantity: Number(i.quantity) || 1,
@@ -34,6 +40,8 @@ function addOnlineOrder(tenantId, outletId, raw) {
     total:      Number(raw.total) || 0,
     etaMin:     Number(raw.etaMin) || null,
     notes:      raw.notes || "",
+    // Store orders: { mode: "pickup"|"delivery", paymentStatus, scheduledFor, charges, ... }
+    meta:       raw.meta || null,
     status:     "pending",
     receivedAt: new Date().toISOString(),
   };
@@ -43,6 +51,7 @@ function addOnlineOrder(tenantId, outletId, raw) {
   // Keep last 200 per outlet (accepted + rejected accumulate over day)
   if (list.length > 200) list.splice(200);
 
+  upsertOnlineOrder(tenantId, outletId, order);
   return order;
 }
 
@@ -54,6 +63,7 @@ function updateOnlineOrderStatus(tenantId, outletId, orderId, status, extra = {}
   const idx  = list.findIndex(o => o.id === orderId || o.orderId === orderId);
   if (idx < 0) return null;
   list[idx] = { ...list[idx], status, ...extra };
+  upsertOnlineOrder(tenantId, outletId, list[idx]);
   return list[idx];
 }
 
@@ -65,4 +75,17 @@ function getOnlineOrders(tenantId, outletId, status = null) {
   return status ? list.filter(o => o.status === status) : [...list];
 }
 
-module.exports = { addOnlineOrder, updateOnlineOrderStatus, getOnlineOrders };
+/**
+ * Re-load the last 48h of orders from Postgres into memory (called at startup).
+ */
+async function warmOnlineOrders() {
+  const rows = await loadRecentOnlineOrders(48);
+  // rows are newest first → push keeps that order
+  for (const { tenantId, outletId, order } of rows) {
+    const list = _getList(tenantId, outletId);
+    if (list.length < 200 && !list.some(o => o.id === order.id)) list.push(order);
+  }
+  return rows.length;
+}
+
+module.exports = { addOnlineOrder, updateOnlineOrderStatus, getOnlineOrders, warmOnlineOrders };

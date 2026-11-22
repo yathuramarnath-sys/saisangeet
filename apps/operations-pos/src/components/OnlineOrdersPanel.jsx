@@ -22,6 +22,7 @@ const PLATFORM_STYLES = {
   Swiggy:  { bg: "#FF5733", light: "#FFF0ED", emoji: "🟠" },
   Zomato:  { bg: "#E23744", light: "#FDEDEC", emoji: "🔴" },
   Direct:  { bg: "#2980B9", light: "#EBF5FB", emoji: "🔵" },
+  Store:   { bg: "#25D366", light: "#E9FBF0", emoji: "🟢" },
   Dunzo:   { bg: "#00B140", light: "#E9F7EF", emoji: "🟢" },
   Online:  { bg: "#6B46C1", light: "#F3E8FF", emoji: "📦" },
 };

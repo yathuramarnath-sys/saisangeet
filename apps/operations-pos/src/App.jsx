@@ -1948,7 +1948,7 @@ export default function App() {
 
     const posItems = onlineOrder.items.map((item, i) => ({
       id:         `item-${Date.now()}-${i}`,
-      menuItemId: `online-${i}`,
+      menuItemId: item.menuItemId || `online-${i}`,   // Store orders carry the real menu item
       name:       item.name,
       price:      item.price,
       quantity:   item.quantity,

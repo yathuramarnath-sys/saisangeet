@@ -167,6 +167,17 @@ async function runMigrations() {
     console.error("[migrate] Could not create closed_orders table:", err.message);
   }
 
+  // ── 7c. Online-orders table + warm in-memory store ──────────────────────────
+  try {
+    const { ensureOnlineOrdersTable } = require("./online-orders.repository");
+    await ensureOnlineOrdersTable();
+    const { warmOnlineOrders } = require("../modules/online-orders/online-orders.store");
+    const n = await warmOnlineOrders();
+    console.log(`[migrate] online_orders table verified — ${n} recent order(s) loaded.`);
+  } catch (err) {
+    console.error("[migrate] Could not set up online_orders table:", err.message);
+  }
+
   // ── 7. Owner auth field repair ───────────────────────────────────────────────
   // Scan every tenant for owner accounts with missing email / passwordHash and
   // repair what can be recovered from users_index. Logs critical errors for any
