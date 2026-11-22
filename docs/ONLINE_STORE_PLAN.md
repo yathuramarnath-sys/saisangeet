@@ -170,7 +170,7 @@ Per-domain model (same as Tezzu), no wildcard, dinexpos.in DNS stays on Cloudfla
 | Phase | Scope | Est. |
 |---|---|---|
 | **1. Groundwork** ✅ | `online_orders` table; `onlineStore` settings + Owner Web page; store link + custom domains (`store_domains`); public resolve; CORS; POS `Store` style + real menuItemId | done 2026-11-22 |
-| **2. Store web MVP** | `apps/store-web`, public store APIs, quote + place order, pickup + delivery (radius), cash/pay-at-counter, tracking page, MSG91 OTP | 2–3 weeks |
+| **2. Store web MVP** ✅ | `apps/store-web`, public store APIs, quote + place order, pickup + delivery, cash/pay-at-counter, tracking + history, SMS OTP (Fast2SMS OTP route) | done 2026-11-22 — delivery radius / address map check still open |
 | **3. Payments + WhatsApp** | PhonePe online checkout; Meta Cloud API OTP + status messages; POS status buttons; auto-accept | 1–2 weeks (+ Meta approval) |
 | **4. Extras** | Preorder slots, coupons, reorder, custom domains, Borzo auto-dispatch, ratings, broadcasts, Embedded Signup | ongoing |
 
