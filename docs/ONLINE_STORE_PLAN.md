@@ -76,8 +76,8 @@ onlineStore: {
 ### Postgres (new tables, created in `db/migrate.js`)
 
 ```sql
--- slug → tenant lookup (fast subdomain resolution, uniqueness)
-store_slugs (slug TEXT PK, tenant_id TEXT NOT NULL, created_at TIMESTAMPTZ)
+-- brand slug = tenant_billing.subdomain (existing, unique). Custom domains:
+store_domains (domain TEXT PK, tenant_id TEXT UNIQUE, status TEXT, detail JSONB, created_at, updated_at)
 
 -- replaces in-memory online-orders.store.js (fixes orders lost on restart)
 online_orders (
@@ -138,15 +138,30 @@ auto-accept), copy link / download QR / WhatsApp greeting text.
 - Status buttons after accept: Preparing → Ready / Out for delivery → Delivered.
 - "Pause store 30 min" quick toggle.
 
-## Infrastructure
-- DNS: wildcard `*.dinexpos.in` → Vercel project `store-web` (reserve `app`, `api`, `order`, `www`).
-- Vercel: new project for `apps/store-web` with wildcard domain.
-- Env: `META_WA_TOKEN`, `META_WA_PHONE_ID`, `META_WA_VERIFY_TOKEN`, PhonePe online keys per tenant.
+## Domains (decided 2026-11-22)
+Each restaurant chooses:
+- **Plato subdomain** `<slug>.dinexpos.in` — slug = `tenant_billing.subdomain` (auto-assigned at signup,
+  editable in Owner Web → Online Store). Branches are paths: `/<branch>`.
+- **Own domain** e.g. `order.brand.com` — restaurant adds one CNAME → `cname.vercel-dns.com`, clicks Verify.
 
-## WhatsApp (Meta Cloud API, direct — no BSP)
-- Start **Meta Business Verification now** (days–weeks).
-- Phase 3a: one Plato number sends OTP + status templates for all restaurants (template shows restaurant name).
-- Phase 3b: Embedded Signup so each restaurant uses its own number (Tech Provider).
+Per-domain model (same as Tezzu), no wildcard, dinexpos.in DNS stays on Cloudflare:
+- `<slug>.dinexpos.in` → backend creates Cloudflare CNAME (DNS only) + adds the host to the store-web Vercel project.
+- Custom domains → added to the Vercel project via API; `store_domains` table tracks status.
+- Backend env: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_STORE_PROJECT`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`.
+  Without them the settings page still works and shows DNS steps; hosts are not provisioned.
+- Owners keep logging in at `app.dinexpos.in`.
+
+## WhatsApp (decided 2026-11-22) — Meta Cloud API, direct, no BSP
+- **Main: restaurant's own number** via Embedded Signup ("Connect your WhatsApp"), assisted by Plato's
+  team (10–15 min). Coexistence keeps the WhatsApp Business app working. Meta bills the restaurant.
+  Needs Plato to be a Meta Tech Provider (Business Verification → App Review → Access Verification).
+- **Backup / default: Plato's own number** ("Plato Orders") sends OTP + order updates for any restaurant
+  not yet connected; restaurant name is in the template. Plato pays (~₹0.5/order).
+- Plato needs a new number (company SIM/landline, not on WhatsApp). Meta's free test number is used for
+  development and App Review videos.
+- OTP falls back to SMS (MSG91) until Meta approval.
+- Saisangeet keeps Tezzu until Plato's store is fully working, then moves its existing number
+  (+91 72990 19099, WABA owned by Saisangeet) to Plato.
 - Templates (utility): `store_otp`, `order_received`, `order_accepted`, `order_ready`, `order_out_for_delivery`, `order_rejected`.
 - Cost ≈ ₹0.115 per utility message; ~4 per order ≈ ₹0.5/order.
 
@@ -154,7 +169,7 @@ auto-accept), copy link / download QR / WhatsApp greeting text.
 
 | Phase | Scope | Est. |
 |---|---|---|
-| **1. Groundwork** | `online_orders` table + store migration; `store_slugs`; `onlineStore` settings + Owner Web page; CORS; POS `Store` style + real menuItemId | 1 week |
+| **1. Groundwork** ✅ | `online_orders` table; `onlineStore` settings + Owner Web page; store link + custom domains (`store_domains`); public resolve; CORS; POS `Store` style + real menuItemId | done 2026-11-22 |
 | **2. Store web MVP** | `apps/store-web`, public store APIs, quote + place order, pickup + delivery (radius), cash/pay-at-counter, tracking page, MSG91 OTP | 2–3 weeks |
 | **3. Payments + WhatsApp** | PhonePe online checkout; Meta Cloud API OTP + status messages; POS status buttons; auto-accept | 1–2 weeks (+ Meta approval) |
 | **4. Extras** | Preorder slots, coupons, reorder, custom domains, Borzo auto-dispatch, ratings, broadcasts, Embedded Signup | ongoing |
