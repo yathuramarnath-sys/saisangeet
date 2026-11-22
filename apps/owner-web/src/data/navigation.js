@@ -14,6 +14,7 @@ export const navigation = [
   { id: "credits", label: "Credit Ledger",         path: "/credit-ledger", mode: "react" },
   { id: "reports",        label: "Reports",               path: "/reports",         mode: "react" },
   { id: "online-sales",   label: "Online Sales",          path: "/online-sales",    mode: "react" },
+  { id: "online-store",   label: "Online Store",          path: "/online-store",    mode: "react" },
   { id: "appstore",  label: "App Store",              path: "/app-store",  mode: "react" },
   { id: "billing",   label: "Billing & Plans",         path: "/billing",    mode: "react" }
 ];

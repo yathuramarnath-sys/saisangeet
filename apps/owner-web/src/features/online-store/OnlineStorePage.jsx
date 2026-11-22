@@ -1,0 +1,449 @@
+/**
+ * OnlineStorePage — customer ordering store (<slug>.dinexpos.in or own domain)
+ *
+ * Sections:
+ *   1. Master switch — accept online orders
+ *   2. Store link — Plato subdomain name + optional custom domain (DNS steps, verify)
+ *   3. WhatsApp — Plato number (default) / restaurant's own number (Embedded Signup, coming)
+ *   4. Branches — per-outlet link, hours, pickup / delivery, min order, payments, QR
+ *
+ * Orders from the store land in the POS Online Orders panel as platform "Store".
+ */
+
+import { useEffect, useRef, useState } from "react";
+import bwipjs from "bwip-js";
+import {
+  fetchOnlineStore,
+  saveOnlineStore,
+  saveStoreSlug,
+  connectCustomDomain,
+  verifyCustomDomain,
+  removeCustomDomain,
+} from "./online-store.service";
+
+// ─── small helpers ────────────────────────────────────────────────────────────
+
+// Mirrors backend slugify so the branch link updates while typing
+function toSlug(text) {
+  return String(text || "").toLowerCase().trim()
+    .replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+}
+
+function Toggle({ checked, onChange, label, hint }) {
+  return (
+    <label className="os-toggle">
+      <input type="checkbox" checked={!!checked} onChange={e => onChange(e.target.checked)} />
+      <span className="os-toggle-track"><span className="os-toggle-thumb" /></span>
+      <span className="os-toggle-text">
+        <strong>{label}</strong>
+        {hint && <small>{hint}</small>}
+      </span>
+    </label>
+  );
+}
+
+function NumberField({ label, value, onChange, prefix, suffix, min = 0 }) {
+  return (
+    <label className="os-field">
+      <span>{label}</span>
+      <div className="os-input-wrap">
+        {prefix && <em>{prefix}</em>}
+        <input type="number" min={min} value={value ?? 0} onChange={e => onChange(Number(e.target.value))} />
+        {suffix && <em>{suffix}</em>}
+      </div>
+    </label>
+  );
+}
+
+function CopyLink({ url }) {
+  const [copied, setCopied] = useState(false);
+  if (!url) return null;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (_) { /* clipboard blocked */ }
+  }
+  return (
+    <div className="os-link-row">
+      <code>{url}</code>
+      <button type="button" className="ghost-btn" onClick={copy}>{copied ? "Copied ✓" : "Copy"}</button>
+      <a className="ghost-btn" href={url} target="_blank" rel="noreferrer">Open</a>
+    </div>
+  );
+}
+
+function QrDownload({ url, fileName }) {
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    if (!url || !canvasRef.current) return;
+    try {
+      bwipjs.toCanvas(canvasRef.current, { bcid: "qrcode", text: url, scale: 4, padding: 2 });
+    } catch (_) { /* invalid text */ }
+  }, [url]);
+  if (!url) return null;
+  function download() {
+    const a = document.createElement("a");
+    a.href = canvasRef.current.toDataURL("image/png");
+    a.download = `${fileName || "store"}-qr.png`;
+    a.click();
+  }
+  return (
+    <div className="os-qr">
+      <canvas ref={canvasRef} />
+      <button type="button" className="ghost-btn" onClick={download}>Download QR</button>
+    </div>
+  );
+}
+
+// ─── Store link + custom domain ───────────────────────────────────────────────
+
+function StoreLinkCard({ overview, onOverview, setError }) {
+  const [slug, setSlug]       = useState(overview.slug || "");
+  const [domain, setDomain]   = useState("");
+  const [busy, setBusy]       = useState("");
+  const custom = overview.customDomain;
+
+  useEffect(() => { setSlug(overview.slug || ""); }, [overview.slug]);
+
+  async function run(kind, fn) {
+    setBusy(kind);
+    setError("");
+    try {
+      onOverview(await fn());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <section className="os-card">
+      <div className="os-card-head">
+        <h3>🔗 Store link</h3>
+        <p>Share this link on WhatsApp, Instagram and Google. Customers pick a branch and order.</p>
+      </div>
+
+      <label className="os-field">
+        <span>Store name</span>
+        <div className="os-input-wrap">
+          <input value={slug} onChange={e => setSlug(e.target.value)} placeholder="yourrestaurant" />
+          <em>.dinexpos.in</em>
+        </div>
+      </label>
+      <small className="os-hint">Letters, numbers and hyphens. Changing it changes your link and QR codes.</small>
+      <div className="os-actions">
+        <button
+          type="button"
+          className="primary-btn"
+          disabled={!slug || slug === overview.slug || busy === "slug"}
+          onClick={() => run("slug", () => saveStoreSlug(slug))}
+        >
+          {busy === "slug" ? "Saving…" : "Save store name"}
+        </button>
+      </div>
+
+      <CopyLink url={overview.storeUrl} />
+
+      <div className="os-divider" />
+
+      <h4>Use your own domain <span className="os-tag">Optional</span></h4>
+      {!custom ? (
+        <>
+          <p className="os-muted">
+            e.g. <code>order.yourrestaurant.com</code> — your website stays as it is, only this address opens the store.
+          </p>
+          <div className="os-inline">
+            <input
+              className="os-text"
+              value={domain}
+              onChange={e => setDomain(e.target.value)}
+              placeholder="order.yourrestaurant.com"
+            />
+            <button
+              type="button"
+              className="primary-btn"
+              disabled={!domain || busy === "domain"}
+              onClick={() => run("domain", () => connectCustomDomain(domain))}
+            >
+              {busy === "domain" ? "Connecting…" : "Connect"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className={`os-domain os-domain-${custom.status}`}>
+          <div className="os-domain-head">
+            <code>{custom.domain}</code>
+            <span className="os-status">
+              {custom.status === "active" ? "✅ Active · SSL active" : "⏳ Waiting for DNS"}
+            </span>
+          </div>
+
+          {custom.status !== "active" && (
+            <>
+              <p className="os-muted">
+                Add {custom.records.length > 1 ? "these records" : "this record"} where you bought the domain
+                (GoDaddy, Hostinger, Cloudflare…), then click <strong>Verify</strong>. DNS can take up to an hour.
+              </p>
+              <table className="os-dns">
+                <thead><tr><th>Type</th><th>Name / Host</th><th>Value / Points to</th></tr></thead>
+                <tbody>
+                  {custom.records.map((r, i) => (
+                    <tr key={i}><td>{r.type}</td><td><code>{r.name}</code></td><td><code>{r.value}</code></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+
+          <div className="os-actions">
+            {custom.status !== "active" && (
+              <button type="button" className="primary-btn" disabled={busy === "verify"}
+                onClick={() => run("verify", verifyCustomDomain)}>
+                {busy === "verify" ? "Checking…" : "Verify"}
+              </button>
+            )}
+            <button type="button" className="ghost-btn" disabled={busy === "remove"}
+              onClick={() => window.confirm(`Disconnect ${custom.domain}?`) && run("remove", removeCustomDomain)}>
+              Remove
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ─── WhatsApp ─────────────────────────────────────────────────────────────────
+
+function WhatsAppCard({ mode, onChange }) {
+  return (
+    <section className="os-card">
+      <div className="os-card-head">
+        <h3>💬 WhatsApp messages</h3>
+        <p>Login OTP and order updates (accepted, ready, out for delivery) are sent on WhatsApp.</p>
+      </div>
+      <div className="os-choice-grid">
+        <label className={`os-choice${mode === "plato" ? " selected" : ""}`}>
+          <input type="radio" checked={mode === "plato"} onChange={() => onChange("plato")} />
+          <strong>Plato's WhatsApp number</strong>
+          <small>Works instantly — no setup. Messages show your restaurant name. Included in your plan.</small>
+        </label>
+        <label className="os-choice disabled">
+          <input type="radio" disabled />
+          <strong>Your own WhatsApp number <span className="os-tag">Coming soon</span></strong>
+          <small>
+            Connect your restaurant's number in 10 minutes with our team's help. Keeps working on the
+            WhatsApp Business app too.
+          </small>
+        </label>
+      </div>
+    </section>
+  );
+}
+
+// ─── Branch settings ──────────────────────────────────────────────────────────
+
+function BranchCard({ outlet, s, url, onChange }) {
+  const set   = (patch) => onChange({ ...s, ...patch });
+  const setIn = (key, patch) => onChange({ ...s, [key]: { ...s[key], ...patch } });
+
+  return (
+    <section className={`os-card os-branch${s.enabled ? "" : " off"}`}>
+      <div className="os-branch-head">
+        <div>
+          <h3>{outlet.name}</h3>
+          {outlet.city && <small>{outlet.city}</small>}
+        </div>
+        <Toggle checked={s.enabled} onChange={v => set({ enabled: v })} label={s.enabled ? "Online" : "Off"} />
+      </div>
+
+      {s.enabled && (
+        <>
+          <div className="os-branch-link">
+            <label className="os-field">
+              <span>Branch link</span>
+              <div className="os-input-wrap">
+                <em>/</em>
+                <input value={s.slug} onChange={e => set({ slug: e.target.value })} />
+              </div>
+            </label>
+            <CopyLink url={url} />
+            <QrDownload url={url} fileName={s.slug} />
+          </div>
+
+          <Toggle
+            checked={s.paused}
+            onChange={v => set({ paused: v })}
+            label="Pause orders"
+            hint="Kitchen busy? Customers see “Not taking orders right now”."
+          />
+
+          <div className="os-grid">
+            <label className="os-field">
+              <span>Opens at</span>
+              <input type="time" value={s.hours.open} onChange={e => setIn("hours", { open: e.target.value })} />
+            </label>
+            <label className="os-field">
+              <span>Closes at</span>
+              <input type="time" value={s.hours.close} onChange={e => setIn("hours", { close: e.target.value })} />
+            </label>
+            <NumberField label="Minimum order" prefix="₹" value={s.minOrder} onChange={v => set({ minOrder: v })} />
+            <label className="os-field">
+              <span>Phone shown to customers</span>
+              <input value={s.phone} onChange={e => set({ phone: e.target.value })} placeholder="+91 …" />
+            </label>
+          </div>
+          <label className="os-field">
+            <span>Pickup address</span>
+            <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Shop address with landmark" />
+          </label>
+          <small className="os-hint">Category timings (Breakfast, Lunch…) come from Menu &amp; Categories.</small>
+
+          <div className="os-modes">
+            <div className="os-mode">
+              <Toggle checked={s.pickup.enabled} onChange={v => setIn("pickup", { enabled: v })} label="🛍️ Pickup" />
+              {s.pickup.enabled && (
+                <NumberField label="Ready in" suffix="min" value={s.pickup.prepMins}
+                  onChange={v => setIn("pickup", { prepMins: v })} />
+              )}
+            </div>
+            <div className="os-mode">
+              <Toggle checked={s.delivery.enabled} onChange={v => setIn("delivery", { enabled: v })} label="🛵 Delivery" />
+              {s.delivery.enabled && (
+                <div className="os-grid">
+                  <NumberField label="Delivery charge" prefix="₹" value={s.delivery.charge}
+                    onChange={v => setIn("delivery", { charge: v })} />
+                  <NumberField label="Free delivery above" prefix="₹" value={s.delivery.freeAbove}
+                    onChange={v => setIn("delivery", { freeAbove: v })} />
+                  <NumberField label="Delivery radius" suffix="km" value={s.delivery.radiusKm}
+                    onChange={v => setIn("delivery", { radiusKm: v })} />
+                  <NumberField label="Delivery time" suffix="min" value={s.delivery.etaMins}
+                    onChange={v => setIn("delivery", { etaMins: v })} />
+                </div>
+              )}
+            </div>
+          </div>
+          {!s.pickup.enabled && !s.delivery.enabled && (
+            <p className="os-warn">Turn on Pickup or Delivery — otherwise this branch won't show in the store.</p>
+          )}
+
+          <div className="os-grid">
+            <Toggle checked={s.payment.online} onChange={v => setIn("payment", { online: v })}
+              label="Online payment" hint="UPI, cards (PhonePe)" />
+            <Toggle checked={s.payment.cash} onChange={v => setIn("payment", { cash: v })}
+              label="Cash / pay at counter" />
+            <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
+              label="Auto-accept orders" hint="KOT goes to kitchen without tapping Accept" />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export function OnlineStorePage() {
+  const [overview, setOverview] = useState(null);
+  const [draft, setDraft]       = useState(null);
+  const [loading, setLoading]   = useState(true);
+  const [saving, setSaving]     = useState(false);
+  const [error, setError]       = useState("");
+  const [saved, setSaved]       = useState(false);
+
+  function applyOverview(next) {
+    setOverview(next);
+    setDraft(next.settings);
+  }
+
+  useEffect(() => {
+    fetchOnlineStore()
+      .then(applyOverview)
+      .catch(err => setError(err.message))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function save(nextDraft = draft) {
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      applyOverview(await saveOnlineStore(nextDraft));
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const dirty = overview && JSON.stringify(draft) !== JSON.stringify(overview.settings);
+
+  return (
+    <>
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">Sales channels</p>
+          <h2>Online Store</h2>
+        </div>
+        {draft && (
+          <div className="topbar-actions">
+            <button type="button" className="primary-btn" disabled={!dirty || saving} onClick={() => save()}>
+              {saving ? "Saving…" : saved ? "Saved ✓" : "Save changes"}
+            </button>
+          </div>
+        )}
+      </header>
+
+      <div className="os-page">
+        {loading && <div className="os-loading"><span className="dash-spinner" /> Loading…</div>}
+        {error && <div className="os-error">{error}</div>}
+
+        {draft && (
+          <>
+            <section className={`os-hero${draft.enabled ? " on" : ""}`}>
+              <div>
+                <h3>{draft.enabled ? "🟢 Taking online orders" : "Online ordering is off"}</h3>
+                <p>
+                  Customers order from your own link. Orders appear in the POS <strong>Online Orders</strong> panel
+                  as <strong>Store</strong> — Accept sends the KOT, just like Swiggy / Zomato. No commission.
+                </p>
+              </div>
+              <button
+                type="button"
+                className={draft.enabled ? "ghost-btn" : "primary-btn"}
+                disabled={saving}
+                onClick={() => save({ ...draft, enabled: !draft.enabled })}
+              >
+                {draft.enabled ? "Turn off" : "Turn on online orders"}
+              </button>
+            </section>
+
+            <StoreLinkCard overview={overview} onOverview={applyOverview} setError={setError} />
+
+            <WhatsAppCard
+              mode={draft.whatsapp.mode}
+              onChange={mode => setDraft({ ...draft, whatsapp: { mode } })}
+            />
+
+            <h3 className="os-section-title">Branches</h3>
+            {overview.outlets.length === 0 && <p className="os-muted">Add an outlet first in Outlets.</p>}
+            {overview.outlets.map(outlet => (
+              <BranchCard
+                key={outlet.id}
+                outlet={outlet}
+                s={draft.outlets[outlet.id]}
+                url={overview.storeUrl ? `${overview.storeUrl}/${toSlug(draft.outlets[outlet.id].slug)}` : null}
+                onChange={s => setDraft({ ...draft, outlets: { ...draft.outlets, [outlet.id]: s } })}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    </>
+  );
+}

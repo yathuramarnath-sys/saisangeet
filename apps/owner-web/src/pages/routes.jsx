@@ -18,6 +18,7 @@ import { KitchenStationsPage } from "../features/kitchen/KitchenStationsPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { BillingPage } from "../features/billing/BillingPage";
 import { OnlineSalesPage } from "../features/settlements/OnlineSalesPage";
+import { OnlineStorePage } from "../features/online-store/OnlineStorePage";
 import { PrototypePage } from "./PrototypePage";
 
 export function AppRoutes() {
@@ -88,6 +89,10 @@ export function AppRoutes() {
 
     if (item.mode === "react" && item.id === "online-sales") {
       return <OnlineSalesPage />;
+    }
+
+    if (item.mode === "react" && item.id === "online-store") {
+      return <OnlineStorePage />;
     }
 
     return <PrototypePage prototypeFile={item.prototypeFile} />;

@@ -20,6 +20,7 @@ const { requirePermission } = require("../../middleware/require-permission");
 const { asyncHandler }      = require("../../utils/async-handler");
 const { runWithTenant }     = require("../../data/tenant-context");
 const { env }               = require("../../config/env");
+const { getOwnerSetupData } = require("../../data/owner-setup-store");
 const {
   getSubdomain,
   saveSubdomain,
@@ -58,8 +59,13 @@ async function buildOverview(tenantId) {
     : subdomain ? `${subdomain}.${env.storeBaseDomain}` : null;
   const baseUrl  = baseHost ? `https://${baseHost}` : null;
 
+  const outlets = (getOwnerSetupData().outlets || [])
+    .filter(o => o.isActive !== false)
+    .map(o => ({ id: o.id, name: o.name, city: o.city || "" }));
+
   return {
     settings,
+    outlets,
     slug:         subdomain,
     platoUrl:     subdomain ? `https://${subdomain}.${env.storeBaseDomain}` : null,
     storeUrl:     baseUrl,
