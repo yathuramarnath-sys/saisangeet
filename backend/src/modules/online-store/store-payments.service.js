@@ -64,16 +64,17 @@ function safeEqual(a, b) {
  * @param {string} tenantId
  * @param {object} draft       — from prepareOrder()
  * @param {string} storeName   — shown in Razorpay Checkout
+ * @param {string} payee       — restaurant's legal name: the seller the customer pays
  * @returns checkout options for store-web
  */
-async function createPayment(tenantId, draft, storeName) {
+async function createPayment(tenantId, draft, storeName, payee = storeName) {
   if (!isConfigured()) throw new Error("Online payment is not available right now. Please choose cash.");
   const amount = toPaise(draft.quote.total);
   const order = await rzp("POST", "/orders", {
     amount,
     currency: "INR",
     receipt:  `store-${Date.now()}`.slice(0, 40),
-    notes:    { tenantId, outletId: draft.outletId, branch: draft.branchSlug, source: "plato-store" },
+    notes:    { tenantId, outletId: draft.outletId, branch: draft.branchSlug, source: "plato-store", payee },
   });
   await repo.createStorePayment({
     rzpOrderId: order.id, tenantId, outletId: draft.outletId, phone: draft.phone, amountPaise: amount, draft,
@@ -84,7 +85,8 @@ async function createPayment(tenantId, draft, storeName) {
     amount,
     currency:    "INR",
     name:        storeName,
-    description: `${draft.quote.mode === "delivery" ? "Delivery" : "Pickup"} order`,
+    // Payer-payee transparency: the checkout says who is being paid
+    description: `${draft.quote.mode === "delivery" ? "Delivery" : "Pickup"} order · paid to ${payee}`.slice(0, 255),
     // Razorpay wants the 10-digit Indian mobile (no +91) to pre-fill its contact step
     prefill:     { name: draft.customer.name, contact: draft.phone.replace(/^91/, "") },
   };

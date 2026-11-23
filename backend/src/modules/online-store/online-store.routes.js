@@ -330,8 +330,10 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
     const prepared = await runWithTenant(tenantId, () => prepareOrder(tenantId, req.params.branch, req.customer.phone, body));
     if (prepared.errors) return res.status(400).json({ message: prepared.errors[0], errors: prepared.errors });
     try {
-      const storeName = await runWithTenant(tenantId, () => getOwnerSetupData().businessProfile?.tradeName) || restaurantName;
-      return res.status(202).json({ payment: await payments.createPayment(tenantId, prepared.draft, storeName) });
+      const profile   = await runWithTenant(tenantId, () => getOwnerSetupData().businessProfile || {});
+      const storeName = profile.tradeName || restaurantName;
+      const payee     = profile.legalName || storeName;
+      return res.status(202).json({ payment: await payments.createPayment(tenantId, prepared.draft, storeName, payee) });
     } catch (err) {
       console.error("[store-pay] create failed:", err.message);
       return res.status(502).json({ message: "Could not start online payment. Please try again or choose cash." });

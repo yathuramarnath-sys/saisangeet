@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay, directionsUrl } from "./api";
-import { BrandMark } from "./App";
+import { BrandMark, SellerFooter } from "./App";
 import { LocationPicker } from "./LocationPicker";
 
 // ── cart (per brand + branch, in localStorage) ────────────────────────────────
@@ -404,6 +404,11 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
             </label>
           )}
           {payNote && <p className="muted small">{payNote}</p>}
+          <p className="payee-note">
+            Your payment goes to <strong>{store.seller?.legalName || store.name}</strong>
+            {store.seller?.gstin ? ` (GSTIN ${store.seller.gstin})` : ""}, who prepares and supplies this order.
+            {method === "online" ? " Processed securely by Razorpay." : ""}
+          </p>
         </section>
 
         {error && <p className="form-error">{error}</p>}
@@ -597,7 +602,7 @@ export function MenuPage({ store, branch, navigate }) {
             </ul>
           </section>
         ))}
-        <footer className="powered">Ordering by Plato</footer>
+        <SellerFooter store={store} />
       </main>
 
       {count > 0 && !showCart && (

@@ -247,3 +247,7 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 .loc-picker { display: flex; flex-direction: column; gap: 8px; }
 .gps-btn { align-self: flex-start; }
 .loc-map { height: 220px; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; z-index: 0; }
+.powered.seller { display: flex; flex-direction: column; gap: 2px; padding-inline: 16px; line-height: 1.5; }
+.powered.seller strong { color: var(--muted); }
+.payee-note { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.payee-note strong { color: var(--ink); }

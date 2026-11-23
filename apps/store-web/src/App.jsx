@@ -58,6 +58,20 @@ function BrandMark({ store, size = 44 }) {
   );
 }
 
+/** Who the customer is buying from and paying (payer-payee transparency). */
+export function SellerFooter({ store }) {
+  const s = store.seller || {};
+  return (
+    <footer className="powered seller">
+      <span>
+        Sold and fulfilled by <strong>{s.legalName || store.name}</strong>
+        {s.gstin ? ` · GSTIN ${s.gstin}` : ""}
+      </span>
+      <span>Payments are made to the restaurant · Ordering platform by Plato</span>
+    </footer>
+  );
+}
+
 function BranchPicker({ store, navigate }) {
   return (
     <div className="page">
@@ -85,7 +99,7 @@ function BranchPicker({ store, navigate }) {
           </li>
         ))}
       </ul>
-      <footer className="powered">Ordering by Plato</footer>
+      <SellerFooter store={store} />
     </div>
   );
 }

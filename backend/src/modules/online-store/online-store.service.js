@@ -205,6 +205,14 @@ function getPublicStore(slug, restaurantName) {
     slug,
     name:    profile.tradeName || restaurantName || "",
     logoUrl: profile.logoUrl || "",
+    // Payee disclosure (Razorpay Route / RBI payer-payee transparency): the restaurant
+    // is the seller and receives the payment; Plato only provides the ordering platform.
+    seller: {
+      legalName: profile.legalName || profile.tradeName || restaurantName || "",
+      gstin:     profile.gstin || "",
+      phone:     profile.phone || "",
+      email:     profile.email || "",
+    },
     branches,
   };
 }
