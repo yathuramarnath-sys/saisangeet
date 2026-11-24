@@ -156,29 +156,46 @@ Later phases (after verification is live):
 
 ---
 
-## 7. Build order
+## 7. Decided (24 Nov 2026)
+
+- **No joining fee.**
+- **Driver checks are mandatory for every rider**, done **in-house with AI automation** for now;
+  a verification / background-check agency is hired later as the company grows.
+- **A Plato admin always makes the final decision.** AI prepares the evidence and a recommendation; it never approves on its own.
+
+### How each check runs now (no vendor)
+
+| Check | In-house automation | Confidence | Later (agency / API) |
+|---|---|---|---|
+| Aadhaar | Rider scans the **secure QR** on Aadhaar / e-Aadhaar; Plato verifies **UIDAI's digital signature** offline (free) → name, DOB, gender, photo, last 4 digits. Store only masked number + hash for duplicates | High (cryptographic) | DigiLocker requester API |
+| Selfie / same person | Liveness prompt (blink / turn head) + open-source face-matching model vs the Aadhaar QR photo | Good; admin sees both | Vendor liveness |
+| DL, RC, insurance | AI (Claude vision) reads the photos: numbers, names, DOB, vehicle class, expiry; cross-checks with Aadhaar; flags learner's licence, expiry, edits / inconsistencies | Medium (no govt lookup) | Parivahan / Vahan lookups |
+| Bank | Razorpay fund-account validation (₹1 penny drop) if available; else AI reads passbook / cheque and matches the name | High / medium | — |
+| Background | Rider uploads **Police Clearance Certificate** (TN Police online) — AI reads name, date, result; self-declaration; admin may search eCourts manually | Medium | eCourt + criminal check agency |
+| Duplicates | Same Aadhaar hash, DL, bank, phone, device **or face** on another rider → review | High | — |
+
+Each application gets an **AI summary card** for the admin: every field side by side, mismatches
+highlighted, red flags, and "Recommend approve" or "Needs review" with reasons.
+
+## 8. Build order
 
 | Phase | Scope | Depends on |
 |---|---|---|
-| **R1** | Rider sign-up + document upload + **manual** admin review (no KYC vendor yet): phone OTP, photos of Aadhaar/DL/RC/insurance, selfie, bank details; admin queue, decision panel, audit log, duplicate checks on phone/DL/bank | — |
-| **R2** | Automated checks via a KYC provider: DigiLocker Aadhaar, liveness + face match, DL + RC lookups, bank penny-drop | KYC provider account + pricing |
-| **R3** | Background check provider; expiry alerts; random selfie re-check | Provider contract |
-| **R4** | Dispatch + delivery flow + live tracking (customer map) | R1 |
-| **R5** | Instant rider payouts | Razorpay Route / RazorpayX approval |
+| **R1** | Rider sign-up (phone OTP) + KYC wizard: Aadhaar secure-QR verify, selfie + liveness, DL / RC / insurance / bank / PCC photos, emergency contact, agreement; AI document reading + face match + duplicate checks + summary card; admin queue, decision panel, audit log | Claude API key on Railway |
+| **R2** | Training + quiz, test order, kit issue, selfie at every go-online + random in-shift selfie, expiry alerts | R1 |
+| **R3** | Dispatch, delivery OTP, live tracking (customer map) | R1 |
+| **R4** | Instant rider payouts | Razorpay Route / RazorpayX approval |
+| **R5** | Replace in-house checks with an agency / government APIs where they add assurance | Agency contract |
 
-R1 alone is enough for the Ambur pilot with a few known riders; R2 before opening sign-ups to the public.
+R1 + R2 are enough for the Ambur pilot.
 
 ---
 
-## 8. Decisions needed from you
+## 9. Still to decide
 
-1. **KYC + background provider** — quotes from 2–3 (IDfy, AuthBridge, Digio, HyperVerge, Setu) for
-   DigiLocker Aadhaar, liveness + face match, DL, RC, bank validation **and** eCourt/criminal checks.
-   (Background check for every rider is now decided — industry standard.)
-2. **Joining fee / kit** — market: ₹800–1,500 recovered from first payouts, or a refundable kit
-   deposit (Zepto). Recommendation: **no joining fee** (easier to attract riders), refundable kit
-   deposit recovered in small amounts from the first payouts.
-3. **Who reviews** — you only at first, or a city manager per city?
-4. **Restaurant staff riders** — same full checks (recommended: yes, the customer can't tell the difference), or lighter checks when the owner vouches?
-5. **Cycles / low-speed e-bikes** — allow from day one in small towns?
+1. **Who reviews** — you only at first, or a city manager per city?
+2. **Restaurant staff riders** — same full checks (recommended: yes, the customer can't tell the difference)?
+3. **Cycles / low-speed e-bikes** — allow from day one in small towns?
+4. **PCC fee** — rider pays (small govt fee), or Plato reimburses it from the first payouts?
+5. **Kit** — free, or a refundable deposit?
 6. **Rider agreement** — lawyer to draft the independent-partner agreement and code of conduct.
