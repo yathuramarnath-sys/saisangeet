@@ -43,6 +43,12 @@ const {
 const { queueDynoOrderAction } = require("../dynoapis/dynoapis.actions");
 
 const onlineOrdersRouter  = express.Router();   // private (JWT)
+
+/** WhatsApp update to a Plato online-store customer (non-blocking, never throws). */
+function notifyStoreCustomer(tenantId, order, event) {
+  const { notifyOrder } = require("../online-store/store-notify.service");
+  notifyOrder(tenantId, order, event).catch(() => {});
+}
 const webhooksRouter      = express.Router();   // public (no JWT, no rate-limit override)
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -263,6 +269,7 @@ onlineOrdersRouter.post(
         const { settleForOrder } = require("../online-store/store-payments.service");
         settleForOrder(tenantId, updated.id).catch(() => {});
       }
+      notifyStoreCustomer(tenantId, updated, "accepted");
     } else if (updated.source === "dyno") {
       // Dyno is a poll model — queue the action for its next /orders/status poll.
       queueDynoOrderAction(tenantId, outletId, {
@@ -316,6 +323,7 @@ onlineOrdersRouter.post(
         refund = await refundForOrder(tenantId, outletId, updated.id)
           .catch(err => { console.error("[store-pay] refund failed:", err.message); return { refunded: false, error: err.message }; });
       }
+      notifyStoreCustomer(tenantId, updated, "rejected");
     } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
@@ -359,7 +367,8 @@ onlineOrdersRouter.post(
     let dynoQueued = false;
 
     if (updated.platform === "Store") {
-      // Plato online-store order — no aggregator to notify
+      // Plato online-store order — no aggregator; tell the customer on WhatsApp
+      notifyStoreCustomer(tenantId, updated, "food_ready");
     } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
@@ -410,6 +419,7 @@ onlineOrdersRouter.post(
       meta: status === "dispatched" ? { dispatchedAt: at } : { completedAt: at },
     }).catch(() => {});
 
+    notifyStoreCustomer(tenantId, updated, status);
     res.json({ ok: true, order: updated });
   })
 );

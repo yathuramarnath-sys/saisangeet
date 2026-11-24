@@ -16,6 +16,7 @@ const crypto = require("crypto");
 const jwt    = require("jsonwebtoken");
 const { env } = require("../../config/env");
 const { sendOtpSMS } = require("../../services/sms.service");
+const whatsapp = require("../../services/whatsapp-cloud.service");
 
 const OTP_TTL_MS      = 5 * 60 * 1000;
 const SEND_WINDOW_MS  = 10 * 60 * 1000;
@@ -57,6 +58,11 @@ async function sendOtp(rawPhone) {
     sends:     [...entry.sends, now],
   });
 
+  // WhatsApp first (Plato's number via Meta), then SMS if a vendor is set up
+  if (whatsapp.isConfigured()) {
+    const wa = await whatsapp.sendOtp(phone, code);
+    if (wa.ok) return { phone, channel: "whatsapp" };
+  }
   const result = await sendOtpSMS(phone, code);
   if (result.ok && !result.skipped) return { phone, channel: "sms" };
 

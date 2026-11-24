@@ -55,6 +55,8 @@ const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-li
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
 const { prepareOrder } = require("./store-orders.service");
 const payments = require("./store-payments.service");
+const { notifyOrder } = require("./store-notify.service");
+const whatsapp = require("../../services/whatsapp-cloud.service");
 const {
   saveStoreDomain,
   deleteStoreDomain,
@@ -353,6 +355,7 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
     });
   }
   console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
+  notifyOrder(tenantId, result.order, "received").catch(() => {});
   const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
   res.status(201).json(view);
 }));
@@ -388,5 +391,30 @@ storePublicRouter.post("/razorpay/webhook", asyncHandler(async (req, res) => {
   }
   res.json({ ok: true });   // always 200 for valid signatures, so Razorpay doesn't retry forever
 }));
+
+// ── WhatsApp Cloud API webhook (Plato's number) ──────────────────────────────
+// Callback URL in Meta: https://api.dinexpos.in/api/v1/public/store/whatsapp/webhook
+
+storePublicRouter.get("/whatsapp/webhook", (req, res) => {
+  const challenge = whatsapp.verifyWebhook(req.query || {});
+  return challenge !== null ? res.status(200).send(challenge) : res.sendStatus(403);
+});
+
+storePublicRouter.post("/whatsapp/webhook", (req, res) => {
+  if (!whatsapp.verifySignature(req.rawBody, req.headers["x-hub-signature-256"])) return res.sendStatus(401);
+  for (const entry of req.body?.entry || []) {
+    for (const change of entry.changes || []) {
+      const v = change.value || {};
+      for (const s of v.statuses || []) {
+        if (s.status === "failed") console.warn(`[whatsapp] message ${s.id} to ${s.recipient_id} failed: ${s.errors?.[0]?.title || "unknown"}`);
+      }
+      for (const m of v.messages || []) {
+        // Customers replying to an update: logged for now; restaurant phone is in every message
+        console.log(`[whatsapp] inbound from ${m.from} (${m.type})`);
+      }
+    }
+  }
+  res.sendStatus(200);   // always 200 for a valid signature, so Meta doesn't retry
+});
 
 module.exports = { onlineStoreRouter, storePublicRouter, resolveStoreTenant };
