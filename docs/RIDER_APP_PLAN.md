@@ -1,6 +1,6 @@
 # Plato Partner — Rider App Plan (verification first)
 
-Status: draft for review · 24 Nov 2026 · Owner: Amarnath
+Status: draft for review · 24 Nov 2026 (revised after market research) · Owner: Amarnath
 Context: Plato's own delivery network, city by city (see memory "Plato own delivery" and the
 20 Nov plan). **Principle: no rider receives a single order until a Plato admin has approved them.**
 
@@ -13,9 +13,31 @@ Context: Plato's own delivery network, city by city (see memory "Plato own deliv
 | **Plato rider** | Independent partner delivering for many restaurants in a zone | Full KYC + checks + admin approval |
 | **Restaurant's own staff** | Saisangeet's delivery boy | Same KYC; restaurant owner vouches; admin approval; can be limited to that restaurant |
 
-Basic eligibility (checked before KYC starts): age 18+, valid two-wheeler driving licence,
-own or authorised two-wheeler with valid RC and insurance, Android smartphone, bank account
-in their own name, lives in an active Plato city.
+Basic eligibility (checked before KYC starts): age 18+, Android smartphone, bank account in
+their own name, lives in an active Plato city, and one of these vehicles:
+
+| Vehicle | Needs |
+|---|---|
+| Petrol / high-speed electric two-wheeler (own, rented or family) | **Permanent** DL (learner's licence not accepted), RC, valid insurance; if not the RC owner → owner's consent or rental agreement |
+| Low-speed e-bike (≤25 km/h, no registration) or bicycle | No DL / RC; shorter delivery radius |
+
+---
+
+## 1a. What the market leaders do (researched 24 Nov 2026)
+
+| | Swiggy | Zomato / Blinkit | Zepto | Porter |
+|---|---|---|---|---|
+| Documents | Aadhaar / Voter ID, PAN, DL, bank; cycles, e-bikes, rented bikes allowed | Aadhaar, PAN, DL, RC, bank | Aadhaar, PAN, permanent DL, RC, bank, selfie | DL, RC, insurance, ID + address proof, bank |
+| Checks | Paperless, automated name matching across documents | DigiLocker / OTP Aadhaar, penny-drop bank; name mismatch = top rejection | Digital verification → in-app training → partner ID | OCR + central KYC registry; earlier hub visit + dummy order |
+| Background | — | Independent screening partners: eCourt + criminal records, every rider | Some cities add a BGV fee (~₹150–200) | "Background verification" in agreement |
+| Time to go live | ~24 h – few days | 12–48 h | same day – 48 h | up to ~10 working days |
+| Fees | ~₹1,500 onboarding, recovered from payouts | kit ~₹800–1,200, recovered from payouts | free; refundable kit deposit | — |
+| ID-sharing control | — | random selfie during shift | (Blinkit) selfie each time the rider goes online | — |
+
+Also: Bengaluru police have said police verification will become mandatory for quick-commerce
+riders; customers publicly complain about deliveries marked done without an OTP.
+Sources are mostly third-party guides (fees/timings unverified); Zomato's BGV statement and
+Porter's pages/agreement are official. Plato's plan below follows these practices.
 
 ---
 
@@ -31,7 +53,7 @@ in their own name, lives in an active Plato city.
 | V6 | **Vehicle insurance** | Photo of policy; expiry date | Valid on the joining date; expiry tracked |
 | V7 | **Bank account** | Account + IFSC → penny-drop validation (Razorpay Fund Account Validation) | Account holder name matches Aadhaar name; becomes the rider's payout account |
 | V8 | **PAN** (optional at start) | Number → NSDL/Protean via provider | Needed once yearly payouts cross TDS limits |
-| V9 | **Background check** | Court-records / police-verification check via a provider (e.g. AuthBridge, IDfy); or the rider uploads a police clearance certificate | Clear / record found → always goes to manual review |
+| V9 | **Background check (mandatory, every rider)** | Independent screening provider (e.g. AuthBridge, IDfy): eCourt + criminal records — as Zomato/Blinkit do. Field ready for a police clearance certificate (PCC) if police verification becomes mandatory | Clear / record found → always goes to manual review |
 | V10 | **Emergency contact** | Name + phone, OTP to that phone | Reachable contact |
 | V11 | **Agreement + consent** | Rider partner agreement (independent partner, not employee), code of conduct, DPDP consent | Signed in app with timestamp + IP |
 
@@ -40,7 +62,8 @@ Approximate vendor cost: ₹40–150 per rider for V2–V9 together (confirm quo
 ### Automatic red flags (send to manual review, never auto-approve)
 - Name mismatch between Aadhaar, DL and bank account beyond small spelling differences
 - Face match below threshold or liveness failed
-- DL expired / not two-wheeler; RC not two-wheeler; insurance expiring in < 30 days
+- DL expired / learner's licence / not two-wheeler; RC not two-wheeler; insurance expiring in < 30 days
+- Rider is not the RC owner and no owner consent / rental agreement uploaded
 - **Duplicate detection:** same Aadhaar reference, DL number, bank account, phone or device already on another rider (including rejected/blocked riders)
 - Background check "record found"
 - Age under 18 (auto-reject)
@@ -64,11 +87,18 @@ ACTIVE → Expired document → Paused until re-uploaded and re-approved
 - Approval is **per city** (a Vellore admin approves Vellore riders).
 - Every decision is written to an **audit log**: who, when, what they saw (check results),
   decision and reason. Logs can't be edited.
-- An approved rider stays **"Orientation pending"** until the city manager confirms training
-  (app use, food handling, OTP delivery, customer behaviour) and the kit (bag, T-shirt) is issued.
+- **Review time target: 24–48 hours** from complete submission (market standard); the queue
+  shows age and alerts the reviewer when a rider waits longer.
+- An approved rider stays **"Orientation pending"** until they finish the **in-app training +
+  short quiz** (app use, food handling, delivery OTP, customer behaviour, safety) and **one test
+  order** (Porter's dummy order), and the kit (bag, T-shirt) is issued. In the Ambur pilot the
+  city manager also meets each rider in person.
+- **Same-person checks (stops ID renting / sharing):** a **selfie every time the rider goes
+  online** (Blinkit) matched to the approved photo, plus **random selfie requests during a shift**
+  (Zomato). A failed match takes the rider offline and flags the account for review.
+- **Delivery OTP is mandatory:** an order can't be marked delivered without the customer's code.
 - **Re-verification:** alerts 30 days before DL / insurance expiry; rider paused on the expiry
-  date if not renewed. Selfie re-check at random (e.g. once a month at go-online) so the
-  approved person is the one riding.
+  date if not renewed.
 
 ### Admin console screens (Owner Web → new "Plato Riders" admin area, Plato staff only)
 1. **Review queue** — riders waiting, oldest first, with red-flag chips (name mismatch, duplicate, record found).
@@ -115,7 +145,7 @@ V1 screens, verification first:
 1. Phone OTP → eligibility questions
 2. KYC wizard: DigiLocker → selfie → DL → RC → insurance → bank → emergency contact → agreement
 3. Status screen: "Under review", what's pending, re-upload requests, rejection reason
-4. After approval: orientation checklist → **Go online** (selfie re-check) → available
+4. After approval: training + quiz → test order → kit → **Go online** (selfie every time) → available
 
 Later phases (after verification is live):
 - Order offers (pickup + drop distance, pay), accept / reject without penalty
@@ -142,8 +172,13 @@ R1 alone is enough for the Ambur pilot with a few known riders; R2 before openin
 
 ## 8. Decisions needed from you
 
-1. **KYC provider** — get quotes from 2–3 (Digio, IDfy, HyperVerge, Setu) for DigiLocker Aadhaar, liveness, DL, RC, bank validation.
-2. **Background check** — vendor check for everyone, or police clearance certificate uploaded by the rider?
+1. **KYC + background provider** — quotes from 2–3 (IDfy, AuthBridge, Digio, HyperVerge, Setu) for
+   DigiLocker Aadhaar, liveness + face match, DL, RC, bank validation **and** eCourt/criminal checks.
+   (Background check for every rider is now decided — industry standard.)
+2. **Joining fee / kit** — market: ₹800–1,500 recovered from first payouts, or a refundable kit
+   deposit (Zepto). Recommendation: **no joining fee** (easier to attract riders), refundable kit
+   deposit recovered in small amounts from the first payouts.
 3. **Who reviews** — you only at first, or a city manager per city?
-4. **Restaurant staff riders** — same full checks, or lighter checks when the restaurant owner vouches?
-5. **Rider agreement** — lawyer to draft the independent-partner agreement and code of conduct.
+4. **Restaurant staff riders** — same full checks (recommended: yes, the customer can't tell the difference), or lighter checks when the owner vouches?
+5. **Cycles / low-speed e-bikes** — allow from day one in small towns?
+6. **Rider agreement** — lawyer to draft the independent-partner agreement and code of conduct.
