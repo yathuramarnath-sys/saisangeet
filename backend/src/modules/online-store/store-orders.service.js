@@ -420,4 +420,11 @@ async function listCustomerOrders(tenantId, phone) {
   return all.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt))).slice(0, 20);
 }
 
-module.exports = { getBranchMenu, quoteCart, prepareOrder, commitOrder, placeOrder, getCustomerOrder, listCustomerOrders };
+/** How many items a branch can actually sell online (visible + priced). */
+async function sellableItemCount(outletId) {
+  const items = await fetchMenuItems(outletId).catch(() => []);
+  return items.filter(i => isVisible(i) &&
+    (Number(i.onlinePrice) > 0 || Number(i.price) > 0)).length;
+}
+
+module.exports = { sellableItemCount, getBranchMenu, quoteCart, prepareOrder, commitOrder, placeOrder, getCustomerOrder, listCustomerOrders };

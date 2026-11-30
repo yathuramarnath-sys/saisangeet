@@ -55,7 +55,7 @@ const {
 } = require("./store-orders.service");
 const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
-const { prepareOrder } = require("./store-orders.service");
+const { prepareOrder, sellableItemCount } = require("./store-orders.service");
 const payments = require("./store-payments.service");
 const { notifyOrder } = require("./store-notify.service");
 const whatsapp = require("../../services/whatsapp-cloud.service");
@@ -75,6 +75,46 @@ function badRequest(res, err) {
   return res.status(400).json({ message: err.message || String(err) });
 }
 
+/**
+ * "Get your store live" steps, each worked out from the real settings so it
+ * ticks itself. `target` tells Owner Web which card to scroll to.
+ */
+async function buildChecklist({ settings, outlets, subdomain, custom, platoLink }) {
+  const live = outlets.filter(o => {
+    const s = settings.outlets[o.id];
+    return s?.enabled && (s.pickup.enabled || s.delivery.enabled);
+  });
+  const first = live[0];
+  const items = first ? await sellableItemCount(first.id) : 0;
+  const branchInfoOk = live.length > 0 && live.every(o => {
+    const s = settings.outlets[o.id];
+    return s.address && s.phone && s.location;
+  });
+  const profile = getOwnerSetupData().businessProfile || {};
+
+  return [
+    { id: "branch",  target: "branches", done: live.length > 0,
+      title: "Choose your branches",
+      hint:  "Switch on at least one branch with pickup or delivery." },
+    { id: "menu",    target: "menu",     done: items > 0,
+      title: "Menu ready for online",
+      hint:  first ? `${items} item(s) on sale at ${first.name}. Prices and timings come from Menu.` : "Comes from your POS menu." },
+    { id: "details", target: "branches", done: branchInfoOk,
+      title: "Address, phone and map pin",
+      hint:  "So customers can call you, get directions, and delivery distance works." },
+    { id: "look",    target: "brand",    done: !!(settings.brand.logoVersion || profile.logoUrl),
+      title: "Add your logo",
+      hint:  "A banner photo and a line about you make the page feel like yours." },
+    { id: "link",    target: "link",
+      done: !!(platoLink?.active || custom?.status === "active"),
+      title: "Your link is live",
+      hint:  subdomain ? `${subdomain}.${env.storeBaseDomain}` : "Set your store name." },
+    { id: "on",      target: "top",      done: settings.enabled,
+      title: "Turn on online orders",
+      hint:  "Customers can order as soon as this is on." },
+  ];
+}
+
 /** Everything the Owner Web "Online Store" page needs in one response. */
 async function buildOverview(tenantId) {
   const settings = getStoreSettings();
@@ -90,7 +130,12 @@ async function buildOverview(tenantId) {
     .filter(o => o.isActive !== false)
     .map(o => ({ id: o.id, name: o.name, city: o.city || "" }));
 
+  const platoLink = subdomain
+    ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
+    : null;
+
   return {
+    checklist:    await buildChecklist({ settings, outlets, subdomain, custom, platoLink }),
     settings,
     outlets,
     slug:         subdomain,
@@ -104,9 +149,7 @@ async function buildOverview(tenantId) {
       : null,
     autoDomains:  domains.vercelConfigured(),
     // Live state of <slug>.dinexpos.in (DNS + Vercel + SSL)
-    platoLink:    subdomain
-      ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
-      : null,   // false → links work once DNS is set up by Plato
+    platoLink,   // false → links work once DNS is set up by Plato
     payments: {
       ready:         onlinePaymentsReady(),
       linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,

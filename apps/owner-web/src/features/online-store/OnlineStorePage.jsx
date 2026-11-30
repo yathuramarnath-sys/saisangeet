@@ -145,7 +145,7 @@ function StoreLinkCard({ overview, onOverview, setError }) {
   }
 
   return (
-    <section className="os-card">
+    <section id="os-link" className="os-card">
       <div className="os-card-head">
         <h3>🔗 Store link</h3>
         <p>Share this link on WhatsApp, Instagram and Google. Customers pick a branch and order.</p>
@@ -338,6 +338,41 @@ function ShopLocation({ location, onChange }) {
   );
 }
 
+// ─── Get your store live: auto-ticking checklist ─────────────────────────────
+
+function SetupChecklist({ steps }) {
+  if (!steps?.length) return null;
+  const done = steps.filter(x => x.done).length;
+  if (done === steps.length) return null;   // all set — get out of the way
+  const go = (target) => {
+    if (target === "menu") { window.location.assign("/menu"); return; }
+    document.getElementById(`os-${target}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  return (
+    <section className="os-card os-checklist">
+      <div className="os-checklist-head">
+        <h3>🚀 Get your store live</h3>
+        <span>{done} of {steps.length} done</span>
+      </div>
+      <div className="os-progress"><span style={{ width: `${(done / steps.length) * 100}%` }} /></div>
+      <ol>
+        {steps.map(step => (
+          <li key={step.id} className={step.done ? "done" : ""}>
+            <span className="os-check">{step.done ? "✓" : ""}</span>
+            <div>
+              <strong>{step.title}</strong>
+              <small>{step.hint}</small>
+            </div>
+            {!step.done && (
+              <button type="button" className="os-link-btn" onClick={() => go(step.target)}>Fix →</button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 // ─── Branding: logo, banner, description ─────────────────────────────────────
 
 /** Resize an image file in the browser → JPEG data URL (keeps uploads small). */
@@ -418,7 +453,7 @@ function BrandCard({ overview, brand, onDescription, onImage, setError }) {
   );
 
   return (
-    <section className="os-card">
+    <section id="os-brand" className="os-card">
       <div className="os-card-head">
         <h3>🎨 Look of your store</h3>
         <p>Your logo, a banner photo and a short line about you — shown at the top of your ordering page.</p>
@@ -652,7 +687,9 @@ export function OnlineStorePage() {
 
         {draft && (
           <>
-            <section className={`os-hero${draft.enabled ? " on" : ""}`}>
+            <SetupChecklist steps={overview.checklist} />
+
+            <section id="os-top" className={`os-hero${draft.enabled ? " on" : ""}`}>
               <div>
                 <h3>{draft.enabled ? "🟢 Taking online orders" : "Online ordering is off"}</h3>
                 <p>
@@ -717,7 +754,7 @@ export function OnlineStorePage() {
               onChange={mode => setDraft({ ...draft, whatsapp: { mode } })}
             />
 
-            <h3 className="os-section-title">Branches</h3>
+            <h3 id="os-branches" className="os-section-title">Branches</h3>
             {overview.outlets.length === 0 && <p className="os-muted">Add an outlet first in Outlets.</p>}
             {overview.outlets.map(outlet => (
               <BranchCard

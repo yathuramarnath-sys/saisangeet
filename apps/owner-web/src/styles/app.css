@@ -15340,3 +15340,18 @@ button.inv-toggle:focus-visible {
 .os-day.closed em { grid-column: 2 / -1; color: #8a8f87; font-style: normal; font-size: 13px; }
 .os-day-name { display: flex; gap: 6px; align-items: center; font-weight: 600; font-size: 13px; }
 .os-day input[type="time"] { padding: 6px 8px; border: 1px solid #d6d9d4; border-radius: 8px; font: inherit; }
+
+/* Online Store: setup checklist */
+.os-checklist { border: 1.5px solid #0b8a52; }
+.os-checklist-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.os-checklist-head h3 { margin: 0; }
+.os-checklist-head span { font-size: 13px; color: #0b6b3a; font-weight: 600; }
+.os-progress { height: 8px; background: #e7ece6; border-radius: 99px; overflow: hidden; margin: 10px 0 12px; }
+.os-progress span { display: block; height: 100%; background: #0b8a52; transition: width .3s; }
+.os-checklist ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.os-checklist li { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center; }
+.os-checklist li small { display: block; color: #6b7067; font-size: 12.5px; }
+.os-checklist li.done strong { color: #6b7067; text-decoration: line-through; }
+.os-check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #c9cfc6; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 13px; color: #fff; }
+.os-checklist li.done .os-check { background: #0b8a52; border-color: #0b8a52; }
