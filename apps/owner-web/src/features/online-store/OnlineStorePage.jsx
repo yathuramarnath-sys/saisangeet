@@ -248,7 +248,7 @@ function StoreLinkCard({ overview, onOverview, setError }) {
 
 // ─── WhatsApp ─────────────────────────────────────────────────────────────────
 
-function WhatsAppCard({ mode, onChange }) {
+function WhatsAppCard({ mode, onChange, orderLink, slug }) {
   return (
     <section className="os-card">
       <div className="os-card-head">
@@ -270,6 +270,19 @@ function WhatsAppCard({ mode, onChange }) {
           </small>
         </label>
       </div>
+
+      {orderLink && (
+        <div className="os-wa-order">
+          <h4>Order on WhatsApp</h4>
+          <p className="os-muted">
+            Customers tap this link (or scan the QR) → WhatsApp opens with “Hi” ready to send → they get your
+            menu link straight back, already logged in. No login code. Put it in your WhatsApp status,
+            Instagram bio and on the counter.
+          </p>
+          <CopyLink url={orderLink} />
+          <QrDownload url={orderLink} fileName={`${slug || "store"}-whatsapp`} />
+        </div>
+      )}
     </section>
   );
 }
@@ -750,6 +763,8 @@ export function OnlineStorePage() {
             />
 
             <WhatsAppCard
+              orderLink={overview.whatsappOrderLink}
+              slug={overview.slug}
               mode={draft.whatsapp.mode}
               onChange={mode => setDraft({ ...draft, whatsapp: { mode } })}
             />

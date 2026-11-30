@@ -118,7 +118,26 @@ async function recordStoreCustomerOrder(tenantId, phone) {
   }
 }
 
+/** The restaurant this phone ordered from most recently (any tenant) → tenantId | null */
+async function lastTenantForPhone(phone) {
+  if (!isDatabaseEnabled()) {
+    let best = null;
+    for (const [key, p] of memory) {
+      if (!key.endsWith(`:${phone}`) || !p.lastOrderAt) continue;
+      if (!best || p.lastOrderAt > best.at) best = { tenantId: key.slice(0, -(phone.length + 1)), at: p.lastOrderAt };
+    }
+    return best?.tenantId || null;
+  }
+  const { rows } = await query(
+    `SELECT tenant_id FROM store_customers WHERE phone = $1
+     ORDER BY last_order_at DESC NULLS LAST, updated_at DESC LIMIT 1`,
+    [phone]
+  );
+  return rows[0]?.tenant_id || null;
+}
+
 module.exports = {
+  lastTenantForPhone,
   ensureStoreCustomersTable,
   getStoreCustomer,
   saveStoreCustomer,

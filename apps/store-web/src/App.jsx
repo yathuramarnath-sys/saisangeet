@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { resolveStore } from "./api";
+import { resolveStore, loginFromWhatsAppLink } from "./api";
 import { MenuPage } from "./MenuPage";
 import { TrackPage, HistoryPage } from "./OrderPages";
 
@@ -122,10 +122,13 @@ export function App() {
   const { path, navigate } = useRouter();
   const [store, setStore] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");   // e.g. expired WhatsApp link
 
   useEffect(() => {
-    resolveStore()
-      .then(s => {
+    // Finish the WhatsApp link login first, so the menu loads the saved profile
+    Promise.all([loginFromWhatsAppLink(), resolveStore()])
+      .then(([login, s]) => {
+        if (login?.error) setNotice(login.error);
         setStore(s);
         document.title = `${s.name} — Order Online`;
       })
@@ -154,6 +157,9 @@ export function App() {
   }
 
   const parts = path.split("/").filter(Boolean);
+  const withNotice = (page) => (notice
+    ? <>{page}<div className="toast" role="status" onClick={() => setNotice("")}>{notice}</div></>
+    : page);
 
   if (parts[0] === "order" && parts[1]) {
     return <TrackPage store={store} orderId={parts[1]} navigate={navigate} />;
@@ -171,12 +177,12 @@ export function App() {
         </Centered>
       );
     }
-    return <MenuPage key={branch.slug} store={store} branch={branch} navigate={navigate} />;
+    return withNotice(<MenuPage key={branch.slug} store={store} branch={branch} navigate={navigate} />);
   }
   if (store.branches.length === 1) {
     return <Redirect to={`/${store.branches[0].slug}`} navigate={navigate} />;
   }
-  return <BranchPicker store={store} navigate={navigate} />;
+  return withNotice(<BranchPicker store={store} navigate={navigate} />);
 }
 
 export { BrandMark };

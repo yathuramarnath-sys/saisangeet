@@ -45,7 +45,8 @@ const {
 const domains = require("./domains.service");
 const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
-const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
+const { sendOtp, verifyOtp, requireCustomer, redeemLinkToken } = require("./store-auth.service");
+const { handleInbound } = require("./store-chat.service");
 const {
   getBranchMenu,
   quoteCart,
@@ -149,7 +150,12 @@ async function buildOverview(tenantId) {
       : null,
     autoDomains:  domains.vercelConfigured(),
     // Live state of <slug>.dinexpos.in (DNS + Vercel + SSL)
-    platoLink,   // false → links work once DNS is set up by Plato
+    platoLink,
+    // "Order on WhatsApp" link: opens a chat with Plato's number, pre-filled with this store's name
+    whatsappOrderLink: env.platoWhatsAppNumber && subdomain
+      ? `https://wa.me/${env.platoWhatsAppNumber}?text=${encodeURIComponent(
+          `Hi! I'd like to order from ${getOwnerSetupData().businessProfile?.tradeName || subdomain} (${subdomain})`)}`
+      : null,   // false → links work once DNS is set up by Plato
     payments: {
       ready:         onlinePaymentsReady(),
       linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
@@ -375,6 +381,15 @@ storePublicRouter.post("/otp/send", storeOtpLimiter, asyncHandler(async (req, re
   }
 }));
 
+// WhatsApp menu link (?t=…) → normal customer login, no OTP
+storePublicRouter.post("/link/verify", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(redeemLinkToken(req.body?.token));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
 storePublicRouter.post("/otp/verify", storeOtpLimiter, asyncHandler(async (req, res) => {
   try {
     res.json(verifyOtp(req.body?.phone, req.body?.code));
@@ -512,9 +527,14 @@ storePublicRouter.post("/whatsapp/webhook", (req, res) => {
       for (const s of v.statuses || []) {
         if (s.status === "failed") console.warn(`[whatsapp] message ${s.id} to ${s.recipient_id} failed: ${s.errors?.[0]?.title || "unknown"}`);
       }
+      const names = Object.fromEntries((v.contacts || []).map(c => [c.wa_id, c.profile?.name || ""]));
       for (const m of v.messages || []) {
-        // Customers replying to an update: logged for now; restaurant phone is in every message
-        console.log(`[whatsapp] inbound from ${m.from} (${m.type})`);
+        // "Hi" → menu link for that restaurant, logged in (handled after we answer Meta)
+        setImmediate(() => {
+          handleInbound(m, names[m.from], resolveStoreTenant)
+            .then(r => console.log(`[whatsapp] inbound ${m.type} → ${r.reason}`))
+            .catch(err => console.error("[whatsapp] inbound handling failed:", err.message));
+        });
       }
     }
   }
