@@ -58,7 +58,7 @@ const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-li
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
 const { prepareOrder, sellableItemCount } = require("./store-orders.service");
 const payments = require("./store-payments.service");
-const { notifyOrder } = require("./store-notify.service");
+const { notifyOrder, notifyStaffNewOrder } = require("./store-notify.service");
 const whatsapp = require("../../services/whatsapp-cloud.service");
 const {
   saveStoreDomain,
@@ -475,6 +475,7 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
   }
   console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
   notifyOrder(tenantId, result.order, "received").catch(() => {});
+  notifyStaffNewOrder(tenantId, result.outletId, result.order).catch(() => {});
   const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
   res.status(201).json(view);
 }));

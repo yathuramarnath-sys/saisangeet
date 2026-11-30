@@ -48,6 +48,37 @@ What {{3}} says at each step (set in `store-notify.service.js`):
 | Delivered / picked up | delivered. Enjoy your meal! / picked up. Enjoy your meal! |
 | Rejected | cancelled by the restaurant (reason). Your payment will be refunded in full |
 
+## 3. `plato_staff_order_alert` — Utility
+
+Sent to the owner / manager phones set per branch (Online Store → branch → New-order
+alerts), for every new order and again if nobody accepts it in time.
+
+- Category: **Utility**
+- Body:
+
+```
+🔔 {{1}}
+
+Order #{{2}} · {{3}}
+{{4}}
+Total ₹{{5}}
+
+Accept it in Plato POS → Online Orders.
+```
+
+- Samples for review:
+  - {{1}} `New online order — Saisangeet Ambur`
+  - {{2}} `1130-01`
+  - {{3}} `Delivery · Paid online`
+  - {{4}} `2× Masala Dosa, 1× Filter Coffee`
+  - {{5}} `398`
+
+## Customer says "Hi" → menu link (no template needed)
+
+When a customer messages Plato's number, the reply (menu link with a **View menu**
+button) is a normal session message, allowed for 24 h after the customer writes — no
+template approval needed. The link logs them in for 30 minutes, once, without an OTP.
+
 ## Railway variables (after the number is connected)
 
 | Variable | Where to find it |
@@ -57,6 +88,7 @@ What {{3}} says at each step (set in `store-notify.service.js`):
 | `META_WA_VERIFY_TOKEN` | Any long random string; type the same into the webhook settings |
 | `META_WA_APP_SECRET` | App settings → Basic → App secret (verifies webhook signatures) |
 | `META_WA_GRAPH_VERSION` | Optional, defaults to `v23.0` |
+| `META_WA_DISPLAY_NUMBER` | Plato's WhatsApp number with country code, digits only (e.g. `91xxxxxxxxxx`) — used for the "Order on WhatsApp" wa.me link and QR |
 
 Webhook (App dashboard → WhatsApp → Configuration):
 - Callback URL: `https://api.dinexpos.in/api/v1/public/store/whatsapp/webhook`

@@ -56,7 +56,8 @@ async function storeBaseUrl(tenantId, slug) {
 
 /** "2× Masala Dosa, 1× Filter Coffee" from the customer's latest order here. */
 async function lastOrderSummary(tenantId, phone) {
-  const [last] = await listOnlineOrdersForCustomer(tenantId, phone, 1).catch(() => []);
+  const [row] = await listOnlineOrdersForCustomer(tenantId, phone, 1).catch(() => []);
+  const last = row?.order;
   if (!last) return "";
   const items = (last.items || []).filter(i => !i.isCharge).slice(0, 3);
   if (!items.length) return "";

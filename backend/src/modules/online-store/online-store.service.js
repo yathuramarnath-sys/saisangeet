@@ -87,6 +87,14 @@ function normalizeOutletSettings(raw = {}, outlet = {}) {
       cash:   bool(raw.payment?.cash,   d.payment.cash),
     },
     autoAccept: bool(raw.autoAccept, d.autoAccept),
+    // WhatsApp alerts to the owner / manager for new orders (up to 3 numbers)
+    alerts: {
+      phones: [...new Set((Array.isArray(raw.alerts?.phones) ? raw.alerts.phones : [])
+        .map(p => String(p || "").replace(/\D/g, ""))
+        .map(p => (p.length === 10 ? `91${p}` : p))
+        .filter(p => /^91[6-9]\d{9}$/.test(p)))].slice(0, 3),
+      remindMins: Math.min(30, num(raw.alerts?.remindMins, 5)),   // 0 = no reminder
+    },
   };
 }
 

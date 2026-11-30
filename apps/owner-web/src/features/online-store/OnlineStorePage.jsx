@@ -535,6 +535,51 @@ function DayHours({ s, onChange }) {
   );
 }
 
+// ─── WhatsApp alerts to owner / manager ──────────────────────────────────────
+
+function OrderAlerts({ alerts = { phones: [], remindMins: 5 }, onChange }) {
+  const phones = alerts.phones?.length ? alerts.phones : [];
+  const shown  = phones.map(p => (p.startsWith("91") && p.length === 12 ? p.slice(2) : p));
+  const setPhone = (i, v) => {
+    const next = [...shown];
+    next[i] = v.replace(/\D/g, "").slice(0, 10);
+    onChange({ ...alerts, phones: next });
+  };
+  return (
+    <div className="os-alerts">
+      <h4>🔔 New-order alerts on WhatsApp</h4>
+      <p className="os-muted">
+        We message these numbers for every new order, and again if nobody accepts it in the POS.
+        Handy when the counter is busy or the POS is closed.
+      </p>
+      {shown.map((p, i) => (
+        <div key={i} className="os-inline">
+          <span className="os-prefix">+91</span>
+          <input value={p} inputMode="numeric" placeholder="98xxxxxxxx" onChange={e => setPhone(i, e.target.value)} />
+          <button type="button" className="os-link-btn"
+            onClick={() => onChange({ ...alerts, phones: shown.filter((_, j) => j !== i) })}>Remove</button>
+        </div>
+      ))}
+      {shown.length < 3 && (
+        <button type="button" className="ghost-btn" onClick={() => onChange({ ...alerts, phones: [...shown, ""] })}>
+          + Add a phone number
+        </button>
+      )}
+      {shown.length > 0 && (
+        <label className="os-field os-remind">
+          <span>Remind again if not accepted in</span>
+          <select value={alerts.remindMins} onChange={e => onChange({ ...alerts, remindMins: Number(e.target.value) })}>
+            <option value={0}>Don't remind</option>
+            <option value={3}>3 minutes</option>
+            <option value={5}>5 minutes</option>
+            <option value={10}>10 minutes</option>
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 // ─── Branch settings ──────────────────────────────────────────────────────────
 
 function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
@@ -633,6 +678,8 @@ function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
             <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
               label="Auto-accept orders" hint="KOT goes to kitchen without tapping Accept" />
           </div>
+
+          <OrderAlerts alerts={s.alerts} onChange={alerts => set({ alerts })} />
         </>
       )}
     </section>

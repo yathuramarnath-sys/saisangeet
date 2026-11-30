@@ -15358,3 +15358,12 @@ button.inv-toggle:focus-visible {
 
 .os-wa-order { margin-top: 16px; padding-top: 14px; border-top: 1px solid #eceee9; }
 .os-wa-order h4 { margin: 0 0 4px; }
+
+/* Online Store: order alerts */
+.os-alerts { margin-top: 16px; padding-top: 14px; border-top: 1px solid #eceee9; display: flex; flex-direction: column; gap: 8px; }
+.os-alerts h4 { margin: 0; }
+.os-alerts .os-inline { display: flex; gap: 8px; align-items: center; }
+.os-alerts .os-inline input { flex: 1; max-width: 220px; padding: 8px 10px; border: 1px solid #d6d9d4; border-radius: 8px; font: inherit; }
+.os-prefix { color: #6b7067; font-size: 14px; }
+.os-alerts .ghost-btn { align-self: flex-start; }
+.os-remind select { padding: 8px 10px; border: 1px solid #d6d9d4; border-radius: 8px; font: inherit; max-width: 220px; }
