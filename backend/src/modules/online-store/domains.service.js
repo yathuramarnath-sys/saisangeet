@@ -134,6 +134,21 @@ async function activatePlatoSubdomain(slug) {
 }
 
 /**
+ * Status of <slug>.dinexpos.in without changing anything.
+ * @returns {{ configured, hostname, onProject, active }}
+ */
+async function checkPlatoSubdomain(slug) {
+  const hostname = `${slug}.${env.storeBaseDomain}`;
+  if (!vercelConfigured() || !cloudflareConfigured()) {
+    return { configured: false, hostname, onProject: false, active: false };
+  }
+  const dom = await vercel("GET", `/v9/projects/${project()}/domains/${hostname}`);
+  if (!dom.ok) return { configured: true, hostname, onProject: false, active: false };
+  const state = await checkProjectDomain(hostname);
+  return { configured: true, hostname, onProject: true, active: state.active };
+}
+
+/**
  * Start connecting a restaurant-owned domain.
  * @returns {{ configured, hostname, records[], active }}
  */
@@ -177,6 +192,7 @@ function normalizeHostname(input) {
 
 module.exports = {
   activatePlatoSubdomain,
+  checkPlatoSubdomain,
   addCustomDomain,
   verifyCustomDomain,
   removeProjectDomain,

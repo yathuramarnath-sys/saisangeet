@@ -12,6 +12,11 @@ export function saveStoreSlug(slug) {
   return api.put("/online-store/slug", { slug });
 }
 
+/** (Re)create <slug>.dinexpos.in on Cloudflare + Vercel → { active, overview } */
+export function activateStoreSubdomain() {
+  return api.post("/online-store/subdomain/activate", {});
+}
+
 export function connectCustomDomain(domain) {
   return api.post("/online-store/domain", { domain });
 }

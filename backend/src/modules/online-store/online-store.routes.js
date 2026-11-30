@@ -100,7 +100,11 @@ async function buildOverview(tenantId) {
     customDomain: custom
       ? { domain: custom.domain, status: custom.status, records: custom.detail?.records || domains.dnsInstructions(custom.domain) }
       : null,
-    autoDomains:  domains.vercelConfigured(),   // false → links work once DNS is set up by Plato
+    autoDomains:  domains.vercelConfigured(),
+    // Live state of <slug>.dinexpos.in (DNS + Vercel + SSL)
+    platoLink:    subdomain
+      ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
+      : null,   // false → links work once DNS is set up by Plato
     payments: {
       ready:         onlinePaymentsReady(),
       linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
@@ -115,7 +119,19 @@ async function buildOverview(tenantId) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 onlineStoreRouter.get("/", requireAuth, asyncHandler(async (req, res) => {
-  res.json(await buildOverview(req.user.tenantId));
+  const overview = await buildOverview(req.user.tenantId);
+  // Store is on but <slug>.dinexpos.in was never set up (e.g. switched on before the
+  // Vercel/Cloudflare tokens existed) → set it up now. Idempotent.
+  const link = overview.platoLink;
+  if (overview.settings.enabled && link?.configured && !link.onProject && overview.slug) {
+    try {
+      const r = await domains.activatePlatoSubdomain(overview.slug);
+      overview.platoLink = { ...link, ...r, onProject: true };
+    } catch (err) {
+      overview.platoLink = { ...link, error: err.message };
+    }
+  }
+  res.json(overview);
 }));
 
 onlineStoreRouter.put("/", requireAuth, canManage, asyncHandler(async (req, res) => {

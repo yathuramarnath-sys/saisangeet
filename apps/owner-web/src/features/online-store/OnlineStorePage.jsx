@@ -16,6 +16,7 @@ import {
   fetchOnlineStore,
   saveOnlineStore,
   saveStoreSlug,
+  activateStoreSubdomain,
   connectCustomDomain,
   verifyCustomDomain,
   removeCustomDomain,
@@ -100,6 +101,26 @@ function QrDownload({ url, fileName }) {
 
 // ─── Store link + custom domain ───────────────────────────────────────────────
 
+/** Is <slug>.dinexpos.in actually reachable? Offers a retry when it isn't. */
+function PlatoLinkStatus({ link, busy, onSetUp }) {
+  if (!link || link.configured === false) return null;
+  if (link.active) return <p className="os-link-status ok">✅ Link is live</p>;
+  return (
+    <div className="os-link-status pending">
+      <span>
+        {link.error
+          ? `⚠️ Link not set up yet: ${link.error}`
+          : link.onProject
+            ? "⏳ Setting up your link — usually ready within a few minutes."
+            : "⚠️ Link not set up yet."}
+      </span>
+      <button type="button" className="ghost-btn" disabled={busy} onClick={onSetUp}>
+        {busy ? "Setting up…" : link.onProject ? "Check again" : "Set up link"}
+      </button>
+    </div>
+  );
+}
+
 function StoreLinkCard({ overview, onOverview, setError }) {
   const [slug, setSlug]       = useState(overview.slug || "");
   const [domain, setDomain]   = useState("");
@@ -147,6 +168,11 @@ function StoreLinkCard({ overview, onOverview, setError }) {
       </div>
 
       <CopyLink url={overview.storeUrl} />
+      <PlatoLinkStatus
+        link={overview.platoLink}
+        busy={busy === "activate"}
+        onSetUp={() => run("activate", async () => (await activateStoreSubdomain()).overview)}
+      />
 
       <div className="os-divider" />
 

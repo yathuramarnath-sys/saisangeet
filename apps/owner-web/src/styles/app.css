@@ -15314,3 +15314,9 @@ button.inv-toggle:focus-visible {
 .os-link-btn:disabled { opacity: .5; cursor: default; }
 .os-loc-error { color: #b91c1c; font-size: 12px; font-weight: 600; }
 .os-refunds { border-color: #fca5a5; background: #fff7f7; }
+
+/* Online Store: is <slug>.dinexpos.in live? */
+.os-link-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; }
+.os-link-status.ok { background: #e7f6ee; color: #0b6b3a; }
+.os-link-status.pending { background: #fff6e0; color: #7a5200; }
