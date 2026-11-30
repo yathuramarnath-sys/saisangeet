@@ -1,7 +1,20 @@
 import { useEffect, useState } from "react";
+import pkg from "../../package.json";
 
-const APP_VERSION = "0.2.1";
+// Single source of truth: bump apps/owner-web/package.json "version" together with
+// ownerWeb.version in backend/src/app-versions.json when releasing.
+// (A hard-coded copy here was never bumped, so the banner showed forever.)
+const APP_VERSION = pkg.version;
 const APP_KEY     = "ownerWeb";
+const DISMISS_KEY = "owner_update_banner_dismissed";   // version the owner closed
+
+function readDismissed() {
+  try { return localStorage.getItem(DISMISS_KEY) || ""; } catch { return ""; }
+}
+
+function saveDismissed(version) {
+  try { localStorage.setItem(DISMISS_KEY, version); } catch { /* storage blocked */ }
+}
 const API_BASE    = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || "https://api.dinexpos.in/api/v1";
 const BANNER_COLOR = "#7c3aed";
 
@@ -26,10 +39,9 @@ export function UpdateBanner() {
         .then(data => {
           const latest = data?.[APP_KEY];
           if (latest?.version && compareVersions(latest.version, APP_VERSION) > 0) {
-            setInfo(prev => {
-              if (prev?.version !== latest.version) setDismissed(false);
-              return latest;
-            });
+            setInfo(latest);
+            // Stay closed for a version the owner already dismissed; a newer one shows again
+            setDismissed(readDismissed() === latest.version);
           }
         })
         .catch(() => {});
@@ -80,7 +92,7 @@ export function UpdateBanner() {
             </a>
           )}
           <button
-            onClick={() => setDismissed(true)}
+            onClick={() => { saveDismissed(info.version); setDismissed(true); }}
             style={{
               background:"rgba(255,255,255,0.2)", color:"#fff",
               border:"none", borderRadius:6, padding:"5px 10px",

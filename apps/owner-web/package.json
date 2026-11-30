@@ -1,6 +1,6 @@
 {
   "name": "owner-web",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "description": "Owner dashboard web application for the restaurant platform",
