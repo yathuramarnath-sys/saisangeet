@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, load, save, session, rupees, prettyTime, prettyPhone, loadRazorpay, directionsUrl } from "./api";
-import { BrandMark, SellerFooter } from "./App";
+import { BrandMark, BrandBanner, SellerFooter } from "./App";
 import { LocationPicker } from "./LocationPicker";
 
 // ── cart (per brand + branch, in localStorage) ────────────────────────────────
@@ -520,6 +520,7 @@ export function MenuPage({ store, branch, navigate }) {
 
   return (
     <div className="page has-cart-bar">
+      <BrandBanner store={store} />
       <header className="store-head">
         <div className="store-id">
           <BrandMark store={store} />

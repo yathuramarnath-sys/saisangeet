@@ -82,6 +82,43 @@ async function sendTemplate(to, name, body = [], opts = {}) {
   }
 }
 
+/** Any message object (text / interactive) — only allowed within 24 h of the customer's last message. */
+async function sendMessage(to, message) {
+  if (!isConfigured()) return { ok: false, error: "not_configured" };
+  const c = cfg();
+  try {
+    const res = await fetch(`${c.base}/${c.version}/${c.phoneId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${c.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: toWaNumber(to), ...message }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: data?.error?.message || `HTTP ${res.status}` };
+    return { ok: true, id: data?.messages?.[0]?.id };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/** Message with one link button ("View menu"); falls back to plain text with the link. */
+async function sendLinkButton(to, { body, buttonText, url, footer }) {
+  const r = await sendMessage(to, {
+    type: "interactive",
+    interactive: {
+      type: "cta_url",
+      body: { text: body.slice(0, 1024) },
+      ...(footer ? { footer: { text: footer.slice(0, 60) } } : {}),
+      action: { name: "cta_url", parameters: { display_text: buttonText.slice(0, 20), url } },
+    },
+  });
+  if (r.ok) return r;
+  return sendMessage(to, { type: "text", text: { body: `${body}\n\n${url}`, preview_url: true } });
+}
+
+function sendText(to, body) {
+  return sendMessage(to, { type: "text", text: { body: body.slice(0, 4096) } });
+}
+
 /** Login code (authentication template with a copy-code button). */
 function sendOtp(phone, code) {
   return sendTemplate(phone, "plato_login_code", [code], { buttons: [{ type: "copy_code", index: 0, value: code }] });
@@ -104,4 +141,4 @@ function verifySignature(rawBody, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-module.exports = { isConfigured, sendTemplate, sendOtp, verifyWebhook, verifySignature, toWaNumber };
+module.exports = { isConfigured, sendTemplate, sendOtp, sendMessage, sendLinkButton, sendText, verifyWebhook, verifySignature, toWaNumber };

@@ -52,6 +52,8 @@ const env = {
 
   // Online store — <slug>.dinexpos.in + restaurant custom domains
   storeBaseDomain:    process.env.STORE_BASE_DOMAIN    || "dinexpos.in",
+  // Plato's WhatsApp number in international format without + (e.g. 9190xxxxxxxx), for wa.me links
+  platoWhatsAppNumber: String(process.env.META_WA_DISPLAY_NUMBER || "").replace(/\D/g, ""),
   vercelToken:        process.env.VERCEL_TOKEN         || "",
   vercelTeamId:       process.env.VERCEL_TEAM_ID       || "",
   vercelStoreProject: process.env.VERCEL_STORE_PROJECT || "",   // Vercel project serving apps/store-web

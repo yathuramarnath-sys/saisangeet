@@ -251,3 +251,14 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 .powered.seller strong { color: var(--muted); }
 .payee-note { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 .payee-note strong { color: var(--ink); }
+
+/* Branding */
+.brand-banner { margin: 0 0 4px; }
+.brand-banner img, .picker-banner { display: block; width: 100%; aspect-ratio: 3 / 1; object-fit: cover; }
+.picker-banner { border-radius: 0 0 16px 16px; }
+.brand-banner p { margin: 10px 16px 0; color: #5d625a; font-size: 14px; line-height: 1.45; }
+.picker-about { color: #5d625a; font-size: 14px; margin: 6px 0 2px; }
+.branch-closed { display: block; color: #a14a00; font-size: 12px; margin-top: 4px; }
+
+.toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); max-width: 92vw; z-index: 60;
+  background: #1f2a24; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }

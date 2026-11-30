@@ -98,6 +98,35 @@ function verifyOtp(rawPhone, code) {
   return { token, phone };
 }
 
+// ── WhatsApp magic link ──────────────────────────────────────────────────────
+// A customer who messages us on WhatsApp has already proved they own the number,
+// so the menu link we send back logs them in without an OTP. The link token is
+// short-lived and works once; it is exchanged for the normal customer token.
+
+const LINK_TTL_SEC = 30 * 60;
+const usedLinks = new Map();   // jti → expiry (ms)
+
+function issueLinkToken(phone) {
+  const jti = crypto.randomBytes(9).toString("base64url");
+  return jwt.sign({ scope: "store-link", phone: normalizePhone(phone), jti }, env.jwtSecret, { expiresIn: LINK_TTL_SEC });
+}
+
+function redeemLinkToken(linkToken) {
+  let payload;
+  try {
+    payload = jwt.verify(String(linkToken || ""), env.jwtSecret);
+  } catch {
+    throw new Error("This link has expired. Send “Hi” on WhatsApp again for a fresh one.");
+  }
+  if (payload.scope !== "store-link" || !payload.phone || !payload.jti) throw new Error("Invalid link.");
+  const now = Date.now();
+  for (const [k, exp] of usedLinks) if (exp < now) usedLinks.delete(k);
+  if (usedLinks.has(payload.jti)) throw new Error("This link was already used. Send “Hi” on WhatsApp again for a fresh one.");
+  usedLinks.set(payload.jti, payload.exp * 1000);
+  const token = jwt.sign({ scope: "store", phone: payload.phone }, env.jwtSecret, { expiresIn: TOKEN_TTL });
+  return { token, phone: payload.phone };
+}
+
 /** Express middleware: requires a valid customer token → req.customer = { phone } */
 function requireCustomer(req, res, next) {
   const header = req.headers.authorization || "";
@@ -112,4 +141,4 @@ function requireCustomer(req, res, next) {
   }
 }
 
-module.exports = { sendOtp, verifyOtp, requireCustomer, normalizePhone };
+module.exports = { sendOtp, verifyOtp, requireCustomer, normalizePhone, issueLinkToken, redeemLinkToken };

@@ -70,7 +70,11 @@ export function resolveStore() {
   const host   = window.location.hostname;
   const isDev  = host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host);
   const query  = slug && isDev ? `slug=${encodeURIComponent(slug)}` : `host=${encodeURIComponent(host)}`;
-  return request(`/resolve?${query}`);
+  return request(`/resolve?${query}`).then(store => {
+    // Uploaded images come back as API paths ("/public/store/…") → absolute URLs
+    const abs = (u) => (u && u.startsWith("/") ? `${API}${u}` : u || "");
+    return { ...store, logoUrl: abs(store.logoUrl), bannerUrl: abs(store.bannerUrl) };
+  });
 }
 
 export const api = {
@@ -78,6 +82,7 @@ export const api = {
   quote:     (slug, branch, cart) => request(`/${slug}/${branch}/quote`, { method: "POST", body: cart }),
   sendOtp:   (phone)              => request(`/otp/send`, { method: "POST", body: { phone } }),
   verifyOtp: (phone, code)        => request(`/otp/verify`, { method: "POST", body: { phone, code } }),
+  linkLogin: (token)              => request(`/link/verify`, { method: "POST", body: { token } }),
   placeOrder:(slug, branch, body) => request(`/${slug}/${branch}/orders`, { method: "POST", body, auth: true }),
   order:     (slug, id)           => request(`/${slug}/orders/${id}`, { auth: true }),
   myOrders:  (slug)               => request(`/${slug}/me/orders`, { auth: true }),
@@ -119,4 +124,23 @@ export function prettyTime(hhmm) {
   const [h, m] = hhmm.split(":").map(Number);
   const suffix = h >= 12 ? "pm" : "am";
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * Menu link from WhatsApp ("…?t=<token>"): log the customer in without an OTP,
+ * then remove the token from the address bar so it isn't shared or bookmarked.
+ */
+export async function loginFromWhatsAppLink() {
+  const url = new URL(window.location.href);
+  const t = url.searchParams.get("t");
+  if (!t) return null;
+  url.searchParams.delete("t");
+  window.history.replaceState(null, "", url.pathname + (url.search || "") + url.hash);
+  try {
+    const auth = await api.linkLogin(t);
+    session.set(auth);
+    return auth;
+  } catch (err) {
+    return { error: err.message };
+  }
 }

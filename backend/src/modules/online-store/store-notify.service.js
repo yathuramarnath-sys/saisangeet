@@ -60,4 +60,66 @@ async function notifyOrder(tenantId, order, event, restaurantName) {
   }
 }
 
-module.exports = { notifyOrder, TEXT };
+// ── Staff alerts (owner / manager phones set per branch) ──────────────────────
+// Template "plato_staff_order_alert" (Utility):
+//   🔔 {{1}}
+//   Order #{{2}} · {{3}}
+//   {{4}}
+//   Total ₹{{5}}
+//   Accept it in Plato POS → Online Orders.
+
+const { getStoreSettings } = require("./online-store.service");
+const { getOnlineOrders }  = require("../online-orders/online-orders.store");
+
+function itemsLine(order) {
+  const items = (order.items || []).filter(i => !i.isCharge);
+  const shown = items.slice(0, 3).map(i => `${i.quantity}× ${i.name}`).join(", ");
+  return items.length > 3 ? `${shown} +${items.length - 3} more` : shown || "-";
+}
+
+function modeLine(order) {
+  const mode = order.meta?.mode === "delivery" ? "Delivery" : "Pickup";
+  const pay  = order.meta?.paymentStatus === "paid" ? "Paid online" : "Cash";
+  return `${mode} · ${pay}`;
+}
+
+async function sendStaffAlert(phones, headline, order) {
+  await Promise.all(phones.map(phone =>
+    wa.sendTemplate(phone, "plato_staff_order_alert", [
+      headline, order.orderId, modeLine(order), itemsLine(order), String(Math.round(order.total)),
+    ]).catch(() => null)
+  ));
+}
+
+/**
+ * New Store order → alert the branch's phones now, and again after N minutes
+ * if it is still waiting (nobody accepted it in the POS).
+ */
+async function notifyStaffNewOrder(tenantId, outletId, order) {
+  try {
+    if (order?.platform !== "Store" || !wa.isConfigured()) return;
+    const { settings, branchName } = runWithTenant(tenantId, () => {
+      const s = getStoreSettings().outlets[outletId];
+      const o = (require("../../data/owner-setup-store").getOwnerSetupData().outlets || []).find(x => x.id === outletId);
+      return { settings: s, branchName: o?.name || "" };
+    });
+    const phones = settings?.alerts?.phones || [];
+    if (!phones.length || order.meta?.autoAccept) return;   // auto-accepted orders need no action
+
+    await sendStaffAlert(phones, `New online order — ${branchName}`, order);
+
+    const mins = settings.alerts.remindMins;
+    if (mins > 0) {
+      setTimeout(() => {
+        const now = getOnlineOrders(tenantId, outletId).find(o => o.id === order.id);
+        if (now?.status === "pending") {
+          sendStaffAlert(phones, `Still waiting ${mins} min — ${branchName}. The customer is waiting!`, now).catch(() => {});
+        }
+      }, mins * 60 * 1000).unref?.();
+    }
+  } catch (err) {
+    console.warn(`[store-notify] staff alert failed: ${err.message}`);
+  }
+}
+
+module.exports = { notifyOrder, notifyStaffNewOrder, TEXT };

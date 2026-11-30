@@ -145,6 +145,7 @@ async function finalizePaid({ rzpOrderId, rzpPaymentId, io }) {
   if (io) io.to(`outlet:${tenantId}:${outletId}`).emit("online:order:new", { order, outletId });
   console.log(`[store-pay] paid + committed | tenant=${tenantId} | ${order.orderId} | ₹${order.total} | ${rzpPaymentId}`);
   require("./store-notify.service").notifyOrder(tenantId, order, "received").catch(() => {});
+  require("./store-notify.service").notifyStaffNewOrder(tenantId, outletId, order).catch(() => {});
 
   // No transfer yet: the restaurant's share is sent only when it ACCEPTS the order
   // (settleForOrder). A rejection before that refunds from Plato's account with

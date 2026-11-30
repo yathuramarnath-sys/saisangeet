@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { resolveStore } from "./api";
+import { resolveStore, loginFromWhatsAppLink } from "./api";
 import { MenuPage } from "./MenuPage";
 import { TrackPage, HistoryPage } from "./OrderPages";
 
@@ -58,6 +58,17 @@ function BrandMark({ store, size = 44 }) {
   );
 }
 
+/** Banner photo + short "about us" line (both optional). */
+export function BrandBanner({ store }) {
+  if (!store.bannerUrl && !store.description) return null;
+  return (
+    <div className="brand-banner">
+      {store.bannerUrl && <img src={store.bannerUrl} alt="" />}
+      {store.description && <p>{store.description}</p>}
+    </div>
+  );
+}
+
 /** Who the customer is buying from and paying (payer-payee transparency). */
 export function SellerFooter({ store }) {
   const s = store.seller || {};
@@ -75,9 +86,11 @@ export function SellerFooter({ store }) {
 function BranchPicker({ store, navigate }) {
   return (
     <div className="page">
+      {store.bannerUrl && <img className="picker-banner" src={store.bannerUrl} alt="" />}
       <header className="picker-head">
         <BrandMark store={store} size={56} />
         <h1>{store.name}</h1>
+        {store.description && <p className="picker-about">{store.description}</p>}
         <p>Choose a branch to see its menu</p>
       </header>
       <ul className="branch-list">
@@ -91,6 +104,7 @@ function BranchPicker({ store, navigate }) {
                   {b.pickup.enabled && <span>🛍️ Pickup</span>}
                   {b.delivery.enabled && <span>🛵 Delivery</span>}
                 </span>
+                {!b.openNow && b.closedReason && <small className="branch-closed">{b.closedReason}</small>}
               </span>
               <span className={`pill ${b.openNow ? "pill-open" : "pill-closed"}`}>
                 {b.openNow ? "Open" : b.paused ? "Paused" : "Closed"}
@@ -108,10 +122,13 @@ export function App() {
   const { path, navigate } = useRouter();
   const [store, setStore] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");   // e.g. expired WhatsApp link
 
   useEffect(() => {
-    resolveStore()
-      .then(s => {
+    // Finish the WhatsApp link login first, so the menu loads the saved profile
+    Promise.all([loginFromWhatsAppLink(), resolveStore()])
+      .then(([login, s]) => {
+        if (login?.error) setNotice(login.error);
         setStore(s);
         document.title = `${s.name} — Order Online`;
       })
@@ -140,6 +157,9 @@ export function App() {
   }
 
   const parts = path.split("/").filter(Boolean);
+  const withNotice = (page) => (notice
+    ? <>{page}<div className="toast" role="status" onClick={() => setNotice("")}>{notice}</div></>
+    : page);
 
   if (parts[0] === "order" && parts[1]) {
     return <TrackPage store={store} orderId={parts[1]} navigate={navigate} />;
@@ -157,12 +177,12 @@ export function App() {
         </Centered>
       );
     }
-    return <MenuPage key={branch.slug} store={store} branch={branch} navigate={navigate} />;
+    return withNotice(<MenuPage key={branch.slug} store={store} branch={branch} navigate={navigate} />);
   }
   if (store.branches.length === 1) {
     return <Redirect to={`/${store.branches[0].slug}`} navigate={navigate} />;
   }
-  return <BranchPicker store={store} navigate={navigate} />;
+  return withNotice(<BranchPicker store={store} navigate={navigate} />);
 }
 
 export { BrandMark };

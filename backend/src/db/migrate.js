@@ -308,6 +308,15 @@ async function runMigrations() {
     console.error("[migrate] Could not set up store_payments table:", err.message);
   }
 
+  // ── 7h. Online-store images (logo, banner) ──────────────────────────────────
+  try {
+    const { ensureStoreAssetsTable } = require("./store-assets.repository");
+    await ensureStoreAssetsTable();
+    console.log("[migrate] store_assets table verified.");
+  } catch (err) {
+    console.error("[migrate] Could not set up store_assets table:", err.message);
+  }
+
   // ── 7. Owner auth field repair ───────────────────────────────────────────────
   // Scan every tenant for owner accounts with missing email / passwordHash and
   // repair what can be recovered from users_index. Logs critical errors for any

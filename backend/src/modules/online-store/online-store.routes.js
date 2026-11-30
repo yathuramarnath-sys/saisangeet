@@ -40,10 +40,13 @@ const {
   saveStoreSettings,
   getPublicStore,
   onlinePaymentsReady,
+  setBrandImageVersion,
 } = require("./online-store.service");
 const domains = require("./domains.service");
+const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
-const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
+const { sendOtp, verifyOtp, requireCustomer, redeemLinkToken } = require("./store-auth.service");
+const { handleInbound } = require("./store-chat.service");
 const {
   getBranchMenu,
   quoteCart,
@@ -53,9 +56,9 @@ const {
 } = require("./store-orders.service");
 const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
-const { prepareOrder } = require("./store-orders.service");
+const { prepareOrder, sellableItemCount } = require("./store-orders.service");
 const payments = require("./store-payments.service");
-const { notifyOrder } = require("./store-notify.service");
+const { notifyOrder, notifyStaffNewOrder } = require("./store-notify.service");
 const whatsapp = require("../../services/whatsapp-cloud.service");
 const {
   saveStoreDomain,
@@ -73,6 +76,46 @@ function badRequest(res, err) {
   return res.status(400).json({ message: err.message || String(err) });
 }
 
+/**
+ * "Get your store live" steps, each worked out from the real settings so it
+ * ticks itself. `target` tells Owner Web which card to scroll to.
+ */
+async function buildChecklist({ settings, outlets, subdomain, custom, platoLink }) {
+  const live = outlets.filter(o => {
+    const s = settings.outlets[o.id];
+    return s?.enabled && (s.pickup.enabled || s.delivery.enabled);
+  });
+  const first = live[0];
+  const items = first ? await sellableItemCount(first.id) : 0;
+  const branchInfoOk = live.length > 0 && live.every(o => {
+    const s = settings.outlets[o.id];
+    return s.address && s.phone && s.location;
+  });
+  const profile = getOwnerSetupData().businessProfile || {};
+
+  return [
+    { id: "branch",  target: "branches", done: live.length > 0,
+      title: "Choose your branches",
+      hint:  "Switch on at least one branch with pickup or delivery." },
+    { id: "menu",    target: "menu",     done: items > 0,
+      title: "Menu ready for online",
+      hint:  first ? `${items} item(s) on sale at ${first.name}. Prices and timings come from Menu.` : "Comes from your POS menu." },
+    { id: "details", target: "branches", done: branchInfoOk,
+      title: "Address, phone and map pin",
+      hint:  "So customers can call you, get directions, and delivery distance works." },
+    { id: "look",    target: "brand",    done: !!(settings.brand.logoVersion || profile.logoUrl),
+      title: "Add your logo",
+      hint:  "A banner photo and a line about you make the page feel like yours." },
+    { id: "link",    target: "link",
+      done: !!(platoLink?.active || custom?.status === "active"),
+      title: "Your link is live",
+      hint:  subdomain ? `${subdomain}.${env.storeBaseDomain}` : "Set your store name." },
+    { id: "on",      target: "top",      done: settings.enabled,
+      title: "Turn on online orders",
+      hint:  "Customers can order as soon as this is on." },
+  ];
+}
+
 /** Everything the Owner Web "Online Store" page needs in one response. */
 async function buildOverview(tenantId) {
   const settings = getStoreSettings();
@@ -88,7 +131,12 @@ async function buildOverview(tenantId) {
     .filter(o => o.isActive !== false)
     .map(o => ({ id: o.id, name: o.name, city: o.city || "" }));
 
+  const platoLink = subdomain
+    ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
+    : null;
+
   return {
+    checklist:    await buildChecklist({ settings, outlets, subdomain, custom, platoLink }),
     settings,
     outlets,
     slug:         subdomain,
@@ -102,8 +150,11 @@ async function buildOverview(tenantId) {
       : null,
     autoDomains:  domains.vercelConfigured(),
     // Live state of <slug>.dinexpos.in (DNS + Vercel + SSL)
-    platoLink:    subdomain
-      ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
+    platoLink,
+    // "Order on WhatsApp" link: opens a chat with Plato's number, pre-filled with this store's name
+    whatsappOrderLink: env.platoWhatsAppNumber && subdomain
+      ? `https://wa.me/${env.platoWhatsAppNumber}?text=${encodeURIComponent(
+          `Hi! I'd like to order from ${getOwnerSetupData().businessProfile?.tradeName || subdomain} (${subdomain})`)}`
       : null,   // false → links work once DNS is set up by Plato
     payments: {
       ready:         onlinePaymentsReady(),
@@ -241,6 +292,34 @@ onlineStoreRouter.delete("/domain", requireAuth, canManage, asyncHandler(async (
   res.json(await buildOverview(req.user.tenantId));
 }));
 
+// ── Store images (logo / banner) ──────────────────────────────────────────────
+
+const ASSET_KINDS = new Set(["logo", "banner"]);
+const ASSET_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ASSET_MAX   = 400 * 1024;   // the browser resizes before upload
+
+onlineStoreRouter.put("/brand/:kind", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const { kind } = req.params;
+  if (!ASSET_KINDS.has(kind)) return res.status(404).json({ message: "Unknown image" });
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.dataUrl || ""));
+  if (!m || !ASSET_MIMES.has(m[1])) return res.status(400).json({ message: "Upload a JPG, PNG or WebP image." });
+  const data = Buffer.from(m[2], "base64");
+  if (!data.length || data.length > ASSET_MAX) {
+    return res.status(400).json({ message: "That image is too large. Use one under 400 KB." });
+  }
+  const at = await saveStoreAsset(req.user.tenantId, kind, m[1], data);
+  setBrandImageVersion(kind, at.getTime());
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
+onlineStoreRouter.delete("/brand/:kind", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const { kind } = req.params;
+  if (!ASSET_KINDS.has(kind)) return res.status(404).json({ message: "Unknown image" });
+  await deleteStoreAsset(req.user.tenantId, kind);
+  setBrandImageVersion(kind, 0);
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Public
 // ─────────────────────────────────────────────────────────────────────────────
@@ -277,11 +356,35 @@ storePublicRouter.get("/resolve", asyncHandler(async (req, res) => {
   res.json(store);
 }));
 
+// ── Store images ──────────────────────────────────────────────────────────────
+
+storePublicRouter.get("/:slug/assets/:kind", asyncHandler(async (req, res) => {
+  if (!ASSET_KINDS.has(req.params.kind)) return res.status(404).end();
+  const found = await resolveStoreTenant({ slug: req.params.slug });
+  if (!found) return res.status(404).end();
+  const asset = await getStoreAsset(found.tenantId, req.params.kind);
+  if (!asset) return res.status(404).end();
+  res.set("Content-Type", asset.mime);
+  // URLs carry ?v=<version>, so a new upload gets a new URL
+  res.set("Cache-Control", "public, max-age=31536000, immutable");
+  res.set("Cross-Origin-Resource-Policy", "cross-origin");
+  res.send(asset.data);
+}));
+
 // ── Customer login ────────────────────────────────────────────────────────────
 
 storePublicRouter.post("/otp/send", storeOtpLimiter, asyncHandler(async (req, res) => {
   try {
     res.json(await sendOtp(req.body?.phone));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+// WhatsApp menu link (?t=…) → normal customer login, no OTP
+storePublicRouter.post("/link/verify", storeOtpLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(redeemLinkToken(req.body?.token));
   } catch (err) {
     badRequest(res, err);
   }
@@ -372,6 +475,7 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
   }
   console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
   notifyOrder(tenantId, result.order, "received").catch(() => {});
+  notifyStaffNewOrder(tenantId, result.outletId, result.order).catch(() => {});
   const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
   res.status(201).json(view);
 }));
@@ -424,9 +528,14 @@ storePublicRouter.post("/whatsapp/webhook", (req, res) => {
       for (const s of v.statuses || []) {
         if (s.status === "failed") console.warn(`[whatsapp] message ${s.id} to ${s.recipient_id} failed: ${s.errors?.[0]?.title || "unknown"}`);
       }
+      const names = Object.fromEntries((v.contacts || []).map(c => [c.wa_id, c.profile?.name || ""]));
       for (const m of v.messages || []) {
-        // Customers replying to an update: logged for now; restaurant phone is in every message
-        console.log(`[whatsapp] inbound from ${m.from} (${m.type})`);
+        // "Hi" → menu link for that restaurant, logged in (handled after we answer Meta)
+        setImmediate(() => {
+          handleInbound(m, names[m.from], resolveStoreTenant)
+            .then(r => console.log(`[whatsapp] inbound ${m.type} → ${r.reason}`))
+            .catch(err => console.error("[whatsapp] inbound handling failed:", err.message));
+        });
       }
     }
   }
