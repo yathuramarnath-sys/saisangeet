@@ -112,6 +112,8 @@ test("shifts routes register summary, open, movement, close and review actions",
     { path: "/open",             methods: ["post"] },
     { path: "/movement",         methods: ["post"] },
     { path: "/close",            methods: ["post"] },
-    { path: "/mismatch/review",  methods: ["post"] }
+    { path: "/close-all",        methods: ["post"] },
+    { path: "/mismatch/review",  methods: ["post"] },
+    { path: "/history/:shiftId", methods: ["delete"] }
   ]);
 });
