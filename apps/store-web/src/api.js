@@ -70,7 +70,11 @@ export function resolveStore() {
   const host   = window.location.hostname;
   const isDev  = host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host);
   const query  = slug && isDev ? `slug=${encodeURIComponent(slug)}` : `host=${encodeURIComponent(host)}`;
-  return request(`/resolve?${query}`);
+  return request(`/resolve?${query}`).then(store => {
+    // Uploaded images come back as API paths ("/public/store/…") → absolute URLs
+    const abs = (u) => (u && u.startsWith("/") ? `${API}${u}` : u || "");
+    return { ...store, logoUrl: abs(store.logoUrl), bannerUrl: abs(store.bannerUrl) };
+  });
 }
 
 export const api = {

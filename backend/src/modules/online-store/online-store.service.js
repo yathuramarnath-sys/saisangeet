@@ -17,6 +17,8 @@ const { getOwnerSetupData, updateOwnerSetupData } = require("../../data/owner-se
 const { slugify } = require("../billing/billing.service");
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DAYS    = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const DAY_NAME = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
 
 const OUTLET_DEFAULTS = {
   enabled:    false,
@@ -59,6 +61,15 @@ function normalizeOutletSettings(raw = {}, outlet = {}) {
       open:  time(raw.hours?.open,  d.hours.open),
       close: time(raw.hours?.close, d.hours.close),
     },
+    // Per-day overrides; a day without an entry uses `hours`
+    days: Object.fromEntries(DAYS.map(day => {
+      const r = raw.days?.[day] || {};
+      return [day, {
+        closed: bool(r.closed, false),
+        open:   TIME_RE.test(String(r.open  || "")) ? r.open  : null,
+        close:  TIME_RE.test(String(r.close || "")) ? r.close : null,
+      }];
+    })),
     minOrder: num(raw.minOrder, d.minOrder),
     pickup: {
       enabled:  bool(raw.pickup?.enabled, d.pickup.enabled),
@@ -94,8 +105,27 @@ function getStoreSettings() {
   return {
     enabled:  !!store.enabled,
     whatsapp: { mode: store.whatsapp?.mode === "own" ? "own" : "plato" },
+    brand:    normalizeBrand(store.brand),
     outlets,
   };
+}
+
+/** Store-level branding. Images live in store_assets; here we only keep their versions. */
+function normalizeBrand(raw = {}) {
+  return {
+    description: String(raw.description || "").trim().slice(0, 300),
+    logoVersion:   Number(raw.logoVersion)   || 0,   // 0 = none uploaded
+    bannerVersion: Number(raw.bannerVersion) || 0,
+  };
+}
+
+/** Record that an image changed (or was removed → version 0). */
+function setBrandImageVersion(kind, version) {
+  const key = kind === "banner" ? "bannerVersion" : "logoVersion";
+  updateOwnerSetupData(d => {
+    const store = d.onlineStore || {};
+    return { ...d, onlineStore: { ...store, brand: { ...normalizeBrand(store.brand), [key]: version } } };
+  });
 }
 
 // ── Save ──────────────────────────────────────────────────────────────────────
@@ -124,6 +154,11 @@ function saveStoreSettings(payload = {}) {
   const next = {
     enabled:  payload.enabled  !== undefined ? !!payload.enabled : current.enabled,
     whatsapp: { mode: payload.whatsapp?.mode === "own" ? "own" : current.whatsapp.mode },
+    // Image versions are only changed by the upload endpoints
+    brand:    normalizeBrand({
+      ...current.brand,
+      ...(payload.brand?.description !== undefined ? { description: payload.brand.description } : {}),
+    }),
     outlets,
   };
   // Keep other onlineStore fields (e.g. payments.linkedAccount)
@@ -166,6 +201,59 @@ function isOpenAt(hours, hhmm) {
                       : hhmm >= open || hhmm < close; // crosses midnight
 }
 
+/** Hours for one weekday ("mon"…), or null when closed that day. */
+function hoursOn(settings, day) {
+  const o = settings.days?.[day];
+  if (o?.closed) return null;
+  return { open: o?.open || settings.hours.open, close: o?.close || settings.hours.close };
+}
+
+/** "18:00" → "6:00 pm" */
+function pretty12h(hhmm) {
+  const [h, m] = String(hhmm).split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`;
+}
+
+/** IST weekday key + "HH:MM" for a moment. */
+function istNow(date = new Date()) {
+  const day = date.toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }).slice(0, 3).toLowerCase();
+  return { day, hhmm: nowIstHHMM(date) };
+}
+
+/**
+ * Is the branch open right now (per-day hours, after-midnight closing, pause)?
+ * @returns {{ open: boolean, today: {open,close}|null, reason?: string }}
+ */
+function openState(settings, date = new Date()) {
+  const { day, hhmm } = istNow(date);
+  const idx   = DAYS.indexOf(day);
+  const today = hoursOn(settings, day);
+  const yday  = hoursOn(settings, DAYS[(idx + 6) % 7]);
+
+  if (settings.paused) {
+    return { open: false, today, reason: "Not taking orders right now. Please try again later." };
+  }
+  // Yesterday's late-night window still running (e.g. 18:00–02:00, now 01:00)
+  if (yday && yday.open > yday.close && hhmm < yday.close) return { open: true, today };
+  if (today) {
+    const { open, close } = today;
+    if (open === close) return { open: true, today };
+    if (open < close ? hhmm >= open && hhmm < close : hhmm >= open) return { open: true, today };
+    if (hhmm < open) return { open: false, today, reason: `Closed now. Opens today at ${pretty12h(open)}.` };
+  }
+  // Find the next open day
+  for (let i = 1; i <= 7; i++) {
+    const d = DAYS[(idx + i) % 7];
+    const h = hoursOn(settings, d);
+    if (h) {
+      const when = i === 1 ? "tomorrow" : DAY_NAME[d];
+      const lead = today ? "Closed now." : "Closed today.";
+      return { open: false, today, reason: `${lead} Opens ${when} at ${pretty12h(h.open)}.` };
+    }
+  }
+  return { open: false, today, reason: "Not taking orders right now." };
+}
+
 /**
  * What the customer store sees for a tenant — only when the store is enabled.
  * Must run inside runWithTenant(tenantId).
@@ -177,12 +265,13 @@ function getPublicStore(slug, restaurantName) {
   if (!settings.enabled) return null;
 
   const profile = data.businessProfile || {};
-  const hhmm    = nowIstHHMM();
+  const brand   = settings.brand;
 
   const branches = activeOutlets(data)
     .map(o => ({ outlet: o, s: settings.outlets[o.id] }))
     .filter(({ s }) => s && s.enabled && (s.pickup.enabled || s.delivery.enabled))
-    .map(({ outlet, s }) => ({
+    .map(({ outlet, s }) => ({ outlet, s, state: openState(s) }))
+    .map(({ outlet, s, state }) => ({
       id:       outlet.id,
       slug:     s.slug,
       name:     outlet.name,
@@ -190,9 +279,10 @@ function getPublicStore(slug, restaurantName) {
       address:  s.address,
       location: s.location,
       phone:    s.phone,
-      openNow:  !s.paused && isOpenAt(s.hours, hhmm),
+      openNow:  state.open,
+      closedReason: state.open ? "" : state.reason,
       paused:   s.paused,
-      hours:    s.hours,
+      hours:    state.today || s.hours,   // today's hours (for "Open till …")
       minOrder: s.minOrder,
       pickup:   s.pickup,
       delivery: s.delivery.enabled
@@ -204,7 +294,10 @@ function getPublicStore(slug, restaurantName) {
   return {
     slug,
     name:    profile.tradeName || restaurantName || "",
-    logoUrl: profile.logoUrl || "",
+    // Uploaded store images are served by /public/store/:slug/assets/:kind?v=<version>
+    logoUrl:   brand.logoVersion   ? `/public/store/${slug}/assets/logo?v=${brand.logoVersion}`     : (profile.logoUrl || ""),
+    bannerUrl: brand.bannerVersion ? `/public/store/${slug}/assets/banner?v=${brand.bannerVersion}` : "",
+    description: brand.description,
     // Payee disclosure (Razorpay Route / RBI payer-payee transparency): the restaurant
     // is the seller and receives the payment; Plato only provides the ordering platform.
     seller: {
@@ -218,6 +311,11 @@ function getPublicStore(slug, restaurantName) {
 }
 
 module.exports = {
+  DAYS,
+  openState,
+  hoursOn,
+  pretty12h,
+  setBrandImageVersion,
   onlinePaymentsReady,
   effectivePayment,
   getStoreSettings,

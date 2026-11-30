@@ -58,6 +58,17 @@ function BrandMark({ store, size = 44 }) {
   );
 }
 
+/** Banner photo + short "about us" line (both optional). */
+export function BrandBanner({ store }) {
+  if (!store.bannerUrl && !store.description) return null;
+  return (
+    <div className="brand-banner">
+      {store.bannerUrl && <img src={store.bannerUrl} alt="" />}
+      {store.description && <p>{store.description}</p>}
+    </div>
+  );
+}
+
 /** Who the customer is buying from and paying (payer-payee transparency). */
 export function SellerFooter({ store }) {
   const s = store.seller || {};
@@ -75,9 +86,11 @@ export function SellerFooter({ store }) {
 function BranchPicker({ store, navigate }) {
   return (
     <div className="page">
+      {store.bannerUrl && <img className="picker-banner" src={store.bannerUrl} alt="" />}
       <header className="picker-head">
         <BrandMark store={store} size={56} />
         <h1>{store.name}</h1>
+        {store.description && <p className="picker-about">{store.description}</p>}
         <p>Choose a branch to see its menu</p>
       </header>
       <ul className="branch-list">
@@ -91,6 +104,7 @@ function BranchPicker({ store, navigate }) {
                   {b.pickup.enabled && <span>🛍️ Pickup</span>}
                   {b.delivery.enabled && <span>🛵 Delivery</span>}
                 </span>
+                {!b.openNow && b.closedReason && <small className="branch-closed">{b.closedReason}</small>}
               </span>
               <span className={`pill ${b.openNow ? "pill-open" : "pill-closed"}`}>
                 {b.openNow ? "Open" : b.paused ? "Paused" : "Closed"}

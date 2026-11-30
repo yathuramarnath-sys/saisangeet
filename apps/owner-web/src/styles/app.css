@@ -15320,3 +15320,23 @@ button.inv-toggle:focus-visible {
   margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; }
 .os-link-status.ok { background: #e7f6ee; color: #0b6b3a; }
 .os-link-status.pending { background: #fff6e0; color: #7a5200; }
+
+/* Online Store: branding */
+.os-brand { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; margin-bottom: 12px; }
+@media (max-width: 720px) { .os-brand { grid-template-columns: 1fr; } }
+.os-brand-label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.os-brand-preview { border: 1px dashed #d6d9d4; border-radius: 12px; background: #fafaf8; display: flex;
+  align-items: center; justify-content: center; overflow: hidden; color: #8a8f87; font-size: 13px; }
+.os-brand-img.logo .os-brand-preview { width: 120px; height: 120px; }
+.os-brand-img.banner .os-brand-preview { width: 100%; aspect-ratio: 3 / 1; }
+.os-brand-preview img { width: 100%; height: 100%; object-fit: cover; }
+.os-upload { cursor: pointer; display: inline-flex; align-items: center; }
+.os-field textarea { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d6d9d4; border-radius: 10px; resize: vertical; }
+
+/* Online Store: hours per day */
+.os-days { margin: 8px 0 12px; }
+.os-days-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #5d625a; }
+.os-day { display: grid; grid-template-columns: 90px 1fr auto 1fr; gap: 8px; align-items: center; margin-top: 6px; }
+.os-day.closed em { grid-column: 2 / -1; color: #8a8f87; font-style: normal; font-size: 13px; }
+.os-day-name { display: flex; gap: 6px; align-items: center; font-weight: 600; font-size: 13px; }
+.os-day input[type="time"] { padding: 6px 8px; border: 1px solid #d6d9d4; border-radius: 8px; font: inherit; }

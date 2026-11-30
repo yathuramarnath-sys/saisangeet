@@ -40,8 +40,10 @@ const {
   saveStoreSettings,
   getPublicStore,
   onlinePaymentsReady,
+  setBrandImageVersion,
 } = require("./online-store.service");
 const domains = require("./domains.service");
+const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
 const { sendOtp, verifyOtp, requireCustomer } = require("./store-auth.service");
 const {
@@ -241,6 +243,34 @@ onlineStoreRouter.delete("/domain", requireAuth, canManage, asyncHandler(async (
   res.json(await buildOverview(req.user.tenantId));
 }));
 
+// ── Store images (logo / banner) ──────────────────────────────────────────────
+
+const ASSET_KINDS = new Set(["logo", "banner"]);
+const ASSET_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ASSET_MAX   = 400 * 1024;   // the browser resizes before upload
+
+onlineStoreRouter.put("/brand/:kind", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const { kind } = req.params;
+  if (!ASSET_KINDS.has(kind)) return res.status(404).json({ message: "Unknown image" });
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.dataUrl || ""));
+  if (!m || !ASSET_MIMES.has(m[1])) return res.status(400).json({ message: "Upload a JPG, PNG or WebP image." });
+  const data = Buffer.from(m[2], "base64");
+  if (!data.length || data.length > ASSET_MAX) {
+    return res.status(400).json({ message: "That image is too large. Use one under 400 KB." });
+  }
+  const at = await saveStoreAsset(req.user.tenantId, kind, m[1], data);
+  setBrandImageVersion(kind, at.getTime());
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
+onlineStoreRouter.delete("/brand/:kind", requireAuth, canManage, asyncHandler(async (req, res) => {
+  const { kind } = req.params;
+  if (!ASSET_KINDS.has(kind)) return res.status(404).json({ message: "Unknown image" });
+  await deleteStoreAsset(req.user.tenantId, kind);
+  setBrandImageVersion(kind, 0);
+  res.json(await buildOverview(req.user.tenantId));
+}));
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Public
 // ─────────────────────────────────────────────────────────────────────────────
@@ -275,6 +305,21 @@ storePublicRouter.get("/resolve", asyncHandler(async (req, res) => {
 
   res.set("Cache-Control", "public, max-age=30");
   res.json(store);
+}));
+
+// ── Store images ──────────────────────────────────────────────────────────────
+
+storePublicRouter.get("/:slug/assets/:kind", asyncHandler(async (req, res) => {
+  if (!ASSET_KINDS.has(req.params.kind)) return res.status(404).end();
+  const found = await resolveStoreTenant({ slug: req.params.slug });
+  if (!found) return res.status(404).end();
+  const asset = await getStoreAsset(found.tenantId, req.params.kind);
+  if (!asset) return res.status(404).end();
+  res.set("Content-Type", asset.mime);
+  // URLs carry ?v=<version>, so a new upload gets a new URL
+  res.set("Cache-Control", "public, max-age=31536000, immutable");
+  res.set("Cross-Origin-Resource-Policy", "cross-origin");
+  res.send(asset.data);
 }));
 
 // ── Customer login ────────────────────────────────────────────────────────────

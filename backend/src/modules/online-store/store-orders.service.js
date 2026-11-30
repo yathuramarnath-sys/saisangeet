@@ -21,7 +21,7 @@ const {
   saveOnlineOrder,
 } = require("../online-orders/online-orders.repository");
 const { isDatabaseEnabled } = require("../../db/database-mode");
-const { getStoreSettings, isOpenAt, effectivePayment } = require("./online-store.service");
+const { getStoreSettings, isOpenAt, effectivePayment, openState } = require("./online-store.service");
 const { distanceKm: distanceBetween } = require("./location.service");
 const { rememberFromOrder } = require("./store-customers.service");
 
@@ -65,12 +65,9 @@ function findBranch(branchSlug) {
   return outlet ? { outlet, settings: store.outlets[outlet.id], store } : null;
 }
 
-function branchState(settings, hhmm = nowIst().hhmm) {
-  if (settings.paused) return { open: false, reason: "Not taking orders right now. Please try again later." };
-  if (!isOpenAt(settings.hours, hhmm)) {
-    return { open: false, reason: `Closed now. We open at ${to12h(settings.hours.open)}.` };
-  }
-  return { open: true };
+function branchState(settings) {
+  const st = openState(settings);
+  return st.open ? { open: true } : { open: false, reason: st.reason };
 }
 
 // ── Menu ──────────────────────────────────────────────────────────────────────
@@ -122,8 +119,8 @@ async function getBranchMenu(branchSlug) {
   return {
     branch: {
       id: outlet.id, slug: settings.slug, name: outlet.name,
-      ...branchState(settings, hhmm),
-      hours: settings.hours, minOrder: settings.minOrder,
+      ...branchState(settings),
+      hours: openState(settings).today || settings.hours, minOrder: settings.minOrder,
       pickup: settings.pickup, delivery: settings.delivery, payment: effectivePayment(settings),
       address: settings.address, phone: settings.phone, location: settings.location,
     },

@@ -21,6 +21,9 @@ import {
   verifyCustomDomain,
   removeCustomDomain,
   resolveShopLocation,
+  uploadStoreImage,
+  removeStoreImage,
+  API_BASE_URL,
 } from "./online-store.service";
 
 // ─── small helpers ────────────────────────────────────────────────────────────
@@ -335,6 +338,155 @@ function ShopLocation({ location, onChange }) {
   );
 }
 
+// ─── Branding: logo, banner, description ─────────────────────────────────────
+
+/** Resize an image file in the browser → JPEG data URL (keeps uploads small). */
+function resizeImage(file, maxW, maxH) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale  = Math.min(1, maxW / img.width, maxH / img.height);
+      const canvas = document.createElement("canvas");
+      canvas.width  = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(img.src);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => reject(new Error("That file isn't an image we can read."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+const IMAGE_SIZES = { logo: [512, 512], banner: [1600, 600] };
+
+function BrandCard({ overview, brand, onDescription, onImage, setError }) {
+  const [busy, setBusy] = useState("");
+  const slug = overview.slug;
+  const src  = (kind) => {
+    const v = overview.settings.brand?.[`${kind}Version`];
+    return v && slug ? `${API_BASE_URL}/public/store/${slug}/assets/${kind}?v=${v}` : "";
+  };
+
+  async function pick(kind, file) {
+    if (!file) return;
+    setBusy(kind);
+    setError("");
+    try {
+      const dataUrl = await resizeImage(file, ...IMAGE_SIZES[kind]);
+      onImage(await uploadStoreImage(kind, dataUrl));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove(kind) {
+    setBusy(kind);
+    setError("");
+    try {
+      onImage(await removeStoreImage(kind));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const ImageBox = ({ kind, label, hint }) => (
+    <div className={`os-brand-img ${kind}`}>
+      <span className="os-brand-label">{label}</span>
+      <div className="os-brand-preview">
+        {src(kind) ? <img src={src(kind)} alt="" /> : <em>{kind === "logo" ? "No logo yet" : "No banner yet"}</em>}
+      </div>
+      <div className="os-actions">
+        <label className="ghost-btn os-upload">
+          {busy === kind ? "Uploading…" : src(kind) ? "Change" : "Upload"}
+          <input type="file" accept="image/*" hidden disabled={!!busy}
+            onChange={e => { pick(kind, e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
+        {src(kind) && (
+          <button type="button" className="os-link-btn" disabled={!!busy} onClick={() => remove(kind)}>Remove</button>
+        )}
+      </div>
+      <small className="os-hint">{hint}</small>
+    </div>
+  );
+
+  return (
+    <section className="os-card">
+      <div className="os-card-head">
+        <h3>🎨 Look of your store</h3>
+        <p>Your logo, a banner photo and a short line about you — shown at the top of your ordering page.</p>
+      </div>
+      <div className="os-brand">
+        <ImageBox kind="logo" label="Logo" hint="Square works best." />
+        <ImageBox kind="banner" label="Banner" hint="Wide photo of your food or shop (about 3 : 1)." />
+      </div>
+      <label className="os-field">
+        <span>About your restaurant</span>
+        <textarea
+          rows={2}
+          maxLength={300}
+          value={brand.description}
+          onChange={e => onDescription(e.target.value)}
+          placeholder="e.g. Pure-veg South Indian kitchen since 1985 — tiffin from 7 am, meals at noon."
+        />
+      </label>
+    </section>
+  );
+}
+
+// ─── Opening hours per day ────────────────────────────────────────────────────
+
+const DAY_LABELS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+
+function DayHours({ s, onChange }) {
+  const [custom, setCustom] = useState(() => DAY_LABELS.some(([d]) => {
+    const o = s.days?.[d];
+    return o && (o.closed || o.open || o.close);
+  }));
+  const setDay = (day, patch) => onChange({ ...s.days, [day]: { ...(s.days?.[day] || {}), ...patch } });
+
+  return (
+    <div className="os-days">
+      <div className="os-days-head">
+        <span>Different hours on some days?</span>
+        <button type="button" className="os-link-btn" onClick={() => {
+          if (custom) {
+            onChange(Object.fromEntries(DAY_LABELS.map(([d]) => [d, { closed: false, open: null, close: null }])));
+          }
+          setCustom(!custom);
+        }}>
+          {custom ? "Use the same hours every day" : "Set hours per day"}
+        </button>
+      </div>
+      {custom && DAY_LABELS.map(([day, label]) => {
+        const o = s.days?.[day] || {};
+        return (
+          <div key={day} className={`os-day${o.closed ? " closed" : ""}`}>
+            <label className="os-day-name">
+              <input type="checkbox" checked={!o.closed} onChange={e => setDay(day, { closed: !e.target.checked })} />
+              {label}
+            </label>
+            {o.closed ? <em>Closed</em> : (
+              <>
+                <input type="time" value={o.open || s.hours.open} onChange={e => setDay(day, { open: e.target.value })} />
+                <span>–</span>
+                <input type="time" value={o.close || s.hours.close} onChange={e => setDay(day, { close: e.target.value })} />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── Branch settings ──────────────────────────────────────────────────────────
 
 function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
@@ -374,11 +526,11 @@ function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
 
           <div className="os-grid">
             <label className="os-field">
-              <span>Opens at</span>
+              <span>Opens at (every day)</span>
               <input type="time" value={s.hours.open} onChange={e => setIn("hours", { open: e.target.value })} />
             </label>
             <label className="os-field">
-              <span>Closes at</span>
+              <span>Closes at (every day)</span>
               <input type="time" value={s.hours.close} onChange={e => setIn("hours", { close: e.target.value })} />
             </label>
             <NumberField label="Minimum order" prefix="₹" value={s.minOrder} onChange={v => set({ minOrder: v })} />
@@ -387,6 +539,7 @@ function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
               <input value={s.phone} onChange={e => set({ phone: e.target.value })} placeholder="+91 …" />
             </label>
           </div>
+          <DayHours s={s} onChange={days => set({ days })} />
           <label className="os-field">
             <span>Shop address (typed)</span>
             <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Door no, street, area, landmark" />
@@ -545,6 +698,19 @@ export function OnlineStorePage() {
             )}
 
             <StoreLinkCard overview={overview} onOverview={applyOverview} setError={setError} />
+
+            <BrandCard
+              overview={overview}
+              brand={draft.brand}
+              onDescription={description => setDraft({ ...draft, brand: { ...draft.brand, description } })}
+              onImage={next => {
+                // Keep unsaved edits; only take the new image versions from the server
+                setOverview(next);
+                setDraft(d => ({ ...d, brand: { ...d.brand,
+                  logoVersion: next.settings.brand.logoVersion, bannerVersion: next.settings.brand.bannerVersion } }));
+              }}
+              setError={setError}
+            />
 
             <WhatsAppCard
               mode={draft.whatsapp.mode}
