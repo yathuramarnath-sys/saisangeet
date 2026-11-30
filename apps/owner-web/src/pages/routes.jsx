@@ -24,6 +24,7 @@ import { AllOrdersPage } from "../features/orders/AllOrdersPage";
 import { KotsPage } from "../features/kots/KotsPage";
 import { OnlineOrdersHistoryPage } from "../features/online-orders/OnlineOrdersHistoryPage";
 import { PosSettingsPage } from "../features/pos-settings/PosSettingsPage";
+import { OnlineStorePage } from "../features/online-store/OnlineStorePage";
 import { PrototypePage } from "./PrototypePage";
 
 export function AppRoutes() {
@@ -118,6 +119,10 @@ export function AppRoutes() {
 
     if (item.mode === "react" && item.id === "online-sales") {
       return <OnlineSalesPage />;
+    }
+
+    if (item.mode === "react" && item.id === "online-store") {
+      return <OnlineStorePage />;
     }
 
     return <PrototypePage prototypeFile={item.prototypeFile} />;

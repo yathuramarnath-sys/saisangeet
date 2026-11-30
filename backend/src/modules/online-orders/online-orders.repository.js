@@ -31,14 +31,21 @@ async function ensureOnlineOrdersTable() {
     CREATE INDEX IF NOT EXISTS idx_oo_tenant_outlet
     ON online_orders (tenant_id, outlet_id, received_at DESC)
   `);
+  // Online store (Plato) orders carry extra details: payment, customer phone, totals, location, refund
+  await query(`ALTER TABLE online_orders ADD COLUMN IF NOT EXISTS meta JSONB`);
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_oo_store_customer
+    ON online_orders (tenant_id, (meta->>'customerPhone'), received_at DESC)
+    WHERE platform = 'Store'
+  `);
 }
 
 async function saveOnlineOrder(tenantId, outletId, order) {
   await query(
     `INSERT INTO online_orders
        (id, tenant_id, outlet_id, platform, order_id, customer, items,
-        total, eta_min, notes, status, received_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        total, eta_min, notes, status, received_at, meta)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      ON CONFLICT (id) DO NOTHING`,
     [
       order.id, tenantId, outletId, order.platform,
@@ -47,6 +54,7 @@ async function saveOnlineOrder(tenantId, outletId, order) {
       JSON.stringify(order.items),
       order.total, order.etaMin ?? null, order.notes || "",
       order.status, order.receivedAt || new Date().toISOString(),
+      order.meta ? JSON.stringify(order.meta) : null,
     ]
   );
 }
@@ -61,6 +69,8 @@ async function updateOnlineOrderInDB(id, updates) {
   if (updates.foodReadyAt  != null) { sets.push(`food_ready_at = $${i++}`); vals.push(updates.foodReadyAt); }
   if (updates.rejectReason != null) { sets.push(`reject_reason = $${i++}`); vals.push(updates.rejectReason); }
   if (updates.acceptedBy   != null) { sets.push(`accepted_by = $${i++}`);   vals.push(updates.acceptedBy); }
+  // Merged into meta (e.g. { refund: {...} } for online-store orders)
+  if (updates.meta         != null) { sets.push(`meta = COALESCE(meta, '{}'::jsonb) || $${i++}::jsonb`); vals.push(JSON.stringify(updates.meta)); }
   if (sets.length === 0) return;
   vals.push(id);
   await query(`UPDATE online_orders SET ${sets.join(", ")} WHERE id = $${i}`, vals);
@@ -97,6 +107,8 @@ async function loadTodayOnlineOrders() {
     foodReadyAt: r.food_ready_at,
     rejectReason: r.reject_reason,
     acceptedBy:  r.accepted_by,
+    meta:        r.meta || null,
+    refund:      r.meta?.refund || undefined,
   }));
 }
 
@@ -179,7 +191,58 @@ async function listOnlineOrderHistory(tenantId, { dateFrom, dateTo, outletId, pl
   }
 }
 
+// ── Online store (Plato) lookups ─────────────────────────────────────────────
+
+function rowToOrder(r) {
+  return {
+    id:           r.id,
+    platform:     r.platform,
+    orderId:      r.order_id,
+    customer:     typeof r.customer === "string" ? JSON.parse(r.customer) : (r.customer || {}),
+    items:        typeof r.items    === "string" ? JSON.parse(r.items)    : (r.items    || []),
+    total:        Number(r.total),
+    etaMin:       r.eta_min,
+    notes:        r.notes,
+    status:       r.status,
+    receivedAt:   r.received_at,
+    acceptedAt:   r.accepted_at,
+    rejectedAt:   r.rejected_at,
+    rejectReason: r.reject_reason,
+    meta:         r.meta || null,
+    refund:       r.meta?.refund || undefined,
+  };
+}
+
+/** One order by id, scoped to a tenant → { outletId, order } | null */
+async function getOnlineOrderById(tenantId, id) {
+  try {
+    const { rows } = await query(`SELECT * FROM online_orders WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+    return rows[0] ? { outletId: rows[0].outlet_id, order: rowToOrder(rows[0]) } : null;
+  } catch (err) {
+    console.error("[online-orders.repo] getOnlineOrderById error:", err.message);
+    return null;
+  }
+}
+
+/** A store customer's recent orders (newest first) → [{ outletId, order }] */
+async function listOnlineOrdersForCustomer(tenantId, phone, limit = 20) {
+  try {
+    const { rows } = await query(
+      `SELECT * FROM online_orders
+        WHERE tenant_id = $1 AND platform = 'Store' AND meta->>'customerPhone' = $2
+        ORDER BY received_at DESC LIMIT $3`,
+      [tenantId, phone, limit]
+    );
+    return rows.map(r => ({ outletId: r.outlet_id, order: rowToOrder(r) }));
+  } catch (err) {
+    console.error("[online-orders.repo] listOnlineOrdersForCustomer error:", err.message);
+    return [];
+  }
+}
+
 module.exports = {
+  getOnlineOrderById,
+  listOnlineOrdersForCustomer,
   ensureOnlineOrdersTable,
   saveOnlineOrder,
   updateOnlineOrderInDB,

@@ -456,6 +456,8 @@ export function App() {
   const undoBannerTimerRef      = useRef(null); // active undo timer — cleared when new banner replaces it
   const pendingUndoCallbackRef  = useRef(null); // payload for beforeunload flush when app closes mid-undo-window
   const socketRef      = useRef(null);   // cloud socket
+  const autoAcceptRef  = useRef(null);   // latest autoAcceptStoreOrder (socket handlers outlive renders)
+  const onlineEnabledRef = useRef(true); // mirror of onlineOrdersEnabled for socket handlers
   const localSocketRef = useRef(null);   // local WiFi socket (port 4001)
   // Mirror of orders state for socket closures (avoids stale-closure problem)
   const ordersRef        = useRef({});
@@ -528,6 +530,7 @@ export function App() {
   const [onlineOrdersEnabled, setOnlineOrdersEnabled] = useState(() =>
     lsGetStr("pos_online_orders_enabled", "true") !== "false"
   );
+  onlineEnabledRef.current = onlineOrdersEnabled;
   const [showPhonePeQR,      setShowPhonePeQR]      = useState(false);
   const [showWastage,        setShowWastage]        = useState(false);
   const [showStock,          setShowStock]          = useState(false);
@@ -1406,7 +1409,14 @@ export function App() {
         } // end Electron-only local WiFi socket
 
         // ── New online order arrives from UrbanPiper webhook ──────────────────
-        socket.on("online:order:new", () => {
+        socket.on("online:order:new", (payload) => {
+          const order = payload?.order;
+          // Plato store order with auto-accept: straight to the kitchen, no badge
+          if (onlineEnabledRef.current && order?.platform === "Store" &&
+              order.meta?.autoAccept && order.status === "pending") {
+            autoAcceptRef.current?.(order);
+            return;
+          }
           // Only bump badge if online orders are currently enabled
           setOnlineOrdersEnabled(enabled => {
             if (enabled) setPendingOnlineCount(n => n + 1);
@@ -3083,6 +3093,20 @@ export function App() {
     }
   }
 
+  // ── Auto-accept (Plato store orders, branch setting) ──────────────────────
+  // Every open POS receives the order; the server lets exactly one accept win
+  // (others get 409), and only the winner creates the order + KOT.
+  async function autoAcceptStoreOrder(onlineOrder) {
+    try {
+      await api.post(`/online-orders/${onlineOrder.id}/accept`, { outletId: outlet?.id });
+    } catch {
+      return;   // accepted on another terminal, or offline — it stays in the Online Orders panel
+    }
+    handleAcceptOnlineOrder(onlineOrder);
+    showToast(`🟢 Online order ${onlineOrder.orderId} auto-accepted · KOT sent`);
+  }
+  autoAcceptRef.current = autoAcceptStoreOrder;
+
   // ── Accept online order → auto-create order + KOT ─────────────────────────
   function handleAcceptOnlineOrder(onlineOrder) {
     const ticketId  = `online-${Date.now()}`;
@@ -3090,18 +3114,21 @@ export function App() {
     const fakeTable = { id: ticketId, number: onlineOrder.orderId };
 
     const posItems = onlineOrder.items.map((item, i) => {
-      const matched = menuItems.find(m =>
-        m.name?.toLowerCase().trim() === item.name?.toLowerCase().trim()
-      );
+      // Store orders carry the real menu item id; aggregator orders are matched by name
+      const matched = (item.menuItemId && menuItems.find(m => m.id === item.menuItemId)) ||
+        menuItems.find(m => m.name?.toLowerCase().trim() === item.name?.toLowerCase().trim());
       return {
         id:         `item-${Date.now()}-${i}`,
-        menuItemId: matched?.id || `online-${i}`,
+        menuItemId: item.menuItemId || matched?.id || `online-${i}`,
         name:       item.name,
         price:      item.price,
         quantity:   item.quantity,
-        taxRate:    matched?.taxRate ?? (outlet?.defaultTaxRate ?? 0),
+        // Store packing / delivery lines are priced without GST, like the customer saw
+        taxRate:    item.isCharge ? 0 : (matched?.taxRate ?? (outlet?.defaultTaxRate ?? 0)),
         sentToKot:  true,   // auto-sent
-        note:       onlineOrder.notes || ""
+        isCharge:   item.isCharge === true,
+        // Keep the customer's per-item note (Store orders) alongside the order note
+        note:       [item.note, onlineOrder.notes].filter(Boolean).join(" · ")
       };
     });
 
@@ -3131,7 +3158,7 @@ export function App() {
       outletId:    outlet?.id,
       tableId:     ticketId,
       tableNumber: onlineOrder.orderId,
-      items:       posItems
+      items:       posItems.filter(i => !i.isCharge)   // kitchen doesn't need charge lines
     }).catch(() => {});
 
     showToast(`✓ ${onlineOrder.platform} order accepted · KOT sent`);

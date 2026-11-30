@@ -22,6 +22,7 @@ const PLATFORM_STYLES = {
   Swiggy:  { bg: "#FF5733", light: "#FFF0ED", emoji: "🟠" },
   Zomato:  { bg: "#E23744", light: "#FDEDEC", emoji: "🔴" },
   Direct:  { bg: "#2980B9", light: "#EBF5FB", emoji: "🔵" },
+  Store:   { bg: "#25D366", light: "#E9FBF0", emoji: "🟢" },
   Dunzo:   { bg: "#00B140", light: "#E9F7EF", emoji: "🟢" },
   Online:  { bg: "#6B46C1", light: "#F3E8FF", emoji: "📦" },
 };
@@ -119,10 +120,12 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
     ));
     // Clear prep time choice
     setPrepTimes(prev => { const n = { ...prev }; delete n[order.id]; return n; });
-    // Tell backend (includes prep time for UrbanPiper)
-    api.post(`/online-orders/${order.id}/accept`, { outletId, prepMins }).catch(() => {});
-    // Hand off to App.jsx to create POS order + send KOT
-    onAccept(order);
+    // Tell backend (includes prep time for UrbanPiper), then create the POS order + KOT.
+    // 409 = another terminal (or auto-accept) already took it → no second KOT.
+    // Network errors still accept locally so the POS keeps working offline.
+    api.post(`/online-orders/${order.id}/accept`, { outletId, prepMins })
+      .then(() => onAccept(order))
+      .catch(err => { if (err?.status !== 409) onAccept(order); });
   }
 
   // ── Mark food ready ──────────────────────────────────────────────────────
@@ -132,6 +135,15 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
       o.id === order.id ? { ...o, status: "food_ready", foodReadyAt: new Date().toISOString() } : o
     ));
     api.post(`/online-orders/${order.id}/food-ready`, { outletId })
+      .catch(() => {})
+      .finally(() => setMarkingReady(prev => { const n = new Set(prev); n.delete(order.id); return n; }));
+  }
+
+  // ── Plato store orders: out for delivery / delivered / picked up ─────────
+  function handleStoreStatus(order, status) {
+    setMarkingReady(prev => new Set(prev).add(order.id));
+    setOrders(prev => prev.map(o => (o.id === order.id ? { ...o, status } : o)));
+    api.post(`/online-orders/${order.id}/status`, { outletId, status })
       .catch(() => {})
       .finally(() => setMarkingReady(prev => { const n = new Set(prev); n.delete(order.id); return n; }));
   }
@@ -148,7 +160,9 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
     setRejectTarget(null);
   }
 
-  const visible      = orders.filter(o => o.status === filter);
+  // "Ready" also holds store orders that are out for delivery
+  const inTab        = (o, t) => o.status === t || (t === "food_ready" && o.status === "dispatched");
+  const visible      = orders.filter(o => inTab(o, filter));
   const pendingCount = orders.filter(o => o.status === "pending").length;
 
   return (
@@ -170,13 +184,13 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
 
           {/* Status tabs */}
           <div className="oo-tabs">
-            {["pending","accepted","food_ready","rejected"].map(t => (
+            {["pending","accepted","food_ready","completed","rejected"].map(t => (
               <button key={t} type="button"
                 className={`oo-tab${filter === t ? " active" : ""}`}
                 onClick={() => setFilter(t)}>
-                {t === "food_ready" ? "Ready" : t.charAt(0).toUpperCase() + t.slice(1)}
+                {t === "food_ready" ? "Ready" : t === "completed" ? "Done" : t.charAt(0).toUpperCase() + t.slice(1)}
                 <span className="oo-tab-count">
-                  {orders.filter(o => o.status === t).length}
+                  {orders.filter(o => inTab(o, t)).length}
                 </span>
               </button>
             ))}
@@ -216,6 +230,11 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                     <div className="oo-customer">
                       <span className="oo-cust-name">👤 {order.customer?.name}</span>
                       {order.customer?.phone && <span className="oo-cust-phone">{order.customer.phone}</span>}
+                      {order.meta?.customerOrderCount > 0 && (
+                        <span className="oo-cust-phone">
+                          {order.meta.customerOrderCount === 1 ? "🆕 First order" : `⭐ Regular · ${order.meta.customerOrderCount} orders`}
+                        </span>
+                      )}
                       {order.customer?.address && (
                         <span className="oo-cust-addr">📍 {order.customer.address}</span>
                       )}
@@ -225,7 +244,10 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                     <div className="oo-items">
                       {order.items.map((item, i) => (
                         <div key={i} className="oo-item-row">
-                          <span>{item.name} × {item.quantity}</span>
+                          <span>
+                            {item.name} × {item.quantity}
+                            {item.note && <em className="oo-item-note"> — {item.note}</em>}
+                          </span>
                           <span>₹{item.price * item.quantity}</span>
                         </div>
                       ))}
@@ -308,7 +330,27 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                           )}
                         </div>
                       )}
-                      {filter === "food_ready" && (
+                      {filter === "food_ready" && order.platform === "Store" && (
+                        <div className="oo-actions">
+                          <span className="oo-status-pill accepted" style={{ background: "#dcfce7", color: "#16a34a" }}>
+                            {order.status === "dispatched" ? "🛵 Out for delivery"
+                              : order.meta?.mode === "delivery" ? "✓ Packed" : "✓ Ready for pickup"}
+                          </span>
+                          {order.meta?.mode === "delivery" && order.status === "food_ready" && (
+                            <button type="button" className="oo-dispatch-btn" disabled={markingReady.has(order.id)}
+                              onClick={() => handleStoreStatus(order, "dispatched")}>
+                              🛵 Out for delivery
+                            </button>
+                          )}
+                          <button type="button" className="oo-dispatch-btn"
+                            style={{ background: "#16a34a", color: "#fff" }}
+                            disabled={markingReady.has(order.id) || (order.meta?.mode === "delivery" && order.status !== "dispatched")}
+                            onClick={() => handleStoreStatus(order, "completed")}>
+                            {order.meta?.mode === "delivery" ? "✓ Delivered" : "✓ Picked up"}
+                          </button>
+                        </div>
+                      )}
+                      {filter === "food_ready" && order.platform !== "Store" && (
                         <div className="oo-actions">
                           <span className="oo-status-pill accepted" style={{ background: "#dcfce7", color: "#16a34a" }}>
                             ✓ Ready for pickup
@@ -320,6 +362,11 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                             </button>
                           )}
                         </div>
+                      )}
+                      {filter === "completed" && (
+                        <span className="oo-status-pill accepted" style={{ background: "#dcfce7", color: "#16a34a" }}>
+                          ✓ {order.meta?.mode === "delivery" ? "Delivered" : "Picked up"}
+                        </span>
                       )}
                       {filter === "rejected" && (
                         <span className="oo-status-pill rejected">✕ {order.rejectReason}</span>

@@ -1,0 +1,115 @@
+/**
+ * store-auth.service.js
+ * Customer login for the online store — phone + OTP → customer token.
+ *
+ * - OTPs are held in memory (5 min TTL, single API instance) and stored hashed.
+ * - Per phone: max 3 sends per 10 min, max 5 wrong attempts per code.
+ * - Delivery: SMS via Fast2SMS OTP route today; WhatsApp (Meta) in Phase 3.
+ * - Dev / SMS not configured outside production → code is logged and returned
+ *   as `devCode` so the store can be tested end to end.
+ *
+ * The customer token is a JWT with scope "store" and NO tenantId, so the
+ * authenticate middleware rejects it for every owner/POS API.
+ */
+
+const crypto = require("crypto");
+const jwt    = require("jsonwebtoken");
+const { env } = require("../../config/env");
+const { sendOtpSMS } = require("../../services/sms.service");
+const whatsapp = require("../../services/whatsapp-cloud.service");
+
+const OTP_TTL_MS      = 5 * 60 * 1000;
+const SEND_WINDOW_MS  = 10 * 60 * 1000;
+const MAX_SENDS       = 3;
+const MAX_ATTEMPTS    = 5;
+const TOKEN_TTL       = "30d";
+
+// Map<phone, { hash, expiresAt, attempts, sends: number[] }>
+const otps = new Map();
+
+function hashCode(phone, code) {
+  return crypto.createHmac("sha256", env.jwtSecret).update(`${phone}:${code}`).digest("hex");
+}
+
+/** "+91 98765-43210" → "919876543210"; only Indian mobiles for now. */
+function normalizePhone(input) {
+  const digits = String(input || "").replace(/\D/g, "");
+  const ten    = digits.length === 12 && digits.startsWith("91") ? digits.slice(2)
+               : digits.length === 11 && digits.startsWith("0")  ? digits.slice(1)
+               : digits;
+  if (!/^[6-9]\d{9}$/.test(ten)) throw new Error("Enter a valid 10-digit mobile number.");
+  return `91${ten}`;
+}
+
+async function sendOtp(rawPhone) {
+  const phone = normalizePhone(rawPhone);
+  const now   = Date.now();
+  const entry = otps.get(phone) || { sends: [] };
+  entry.sends = entry.sends.filter(t => now - t < SEND_WINDOW_MS);
+  if (entry.sends.length >= MAX_SENDS) {
+    throw new Error("Too many OTP requests. Please try again in a few minutes.");
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  otps.set(phone, {
+    hash:      hashCode(phone, code),
+    expiresAt: now + OTP_TTL_MS,
+    attempts:  0,
+    sends:     [...entry.sends, now],
+  });
+
+  // WhatsApp first (Plato's number via Meta), then SMS if a vendor is set up
+  if (whatsapp.isConfigured()) {
+    const wa = await whatsapp.sendOtp(phone, code);
+    if (wa.ok) return { phone, channel: "whatsapp" };
+  }
+  const result = await sendOtpSMS(phone, code);
+  if (result.ok && !result.skipped) return { phone, channel: "sms" };
+
+  if (env.nodeEnv !== "production") {
+    console.log(`[store-auth] DEV OTP for ${phone}: ${code}`);
+    return { phone, channel: "dev", devCode: code };
+  }
+  otps.delete(phone);
+  throw new Error("Could not send OTP right now. Please try again.");
+}
+
+/** @returns {{ token, phone }} */
+function verifyOtp(rawPhone, code) {
+  const phone = normalizePhone(rawPhone);
+  const entry = otps.get(phone);
+  if (!entry || !entry.hash || Date.now() > entry.expiresAt) {
+    throw new Error("OTP expired. Please request a new one.");
+  }
+  if (entry.attempts >= MAX_ATTEMPTS) {
+    throw new Error("Too many wrong attempts. Please request a new OTP.");
+  }
+
+  const given = Buffer.from(hashCode(phone, String(code || "").trim()));
+  const want  = Buffer.from(entry.hash);
+  if (!crypto.timingSafeEqual(given, want)) {
+    entry.attempts += 1;
+    throw new Error("Wrong OTP. Please check and try again.");
+  }
+
+  // Keep send history for rate limiting, drop the used code
+  otps.set(phone, { sends: entry.sends });
+  const token = jwt.sign({ scope: "store", phone }, env.jwtSecret, { expiresIn: TOKEN_TTL });
+  return { token, phone };
+}
+
+/** Express middleware: requires a valid customer token → req.customer = { phone } */
+function requireCustomer(req, res, next) {
+  const header = req.headers.authorization || "";
+  const token  = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  try {
+    const payload = jwt.verify(token, env.jwtSecret);
+    if (payload.scope !== "store" || !payload.phone || payload.tenantId) throw new Error("bad scope");
+    req.customer = { phone: payload.phone };
+    return next();
+  } catch {
+    return res.status(401).json({ message: "Please log in with your phone number." });
+  }
+}
+
+module.exports = { sendOtp, verifyOtp, requireCustomer, normalizePhone };

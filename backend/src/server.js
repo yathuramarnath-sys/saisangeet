@@ -33,6 +33,7 @@ const pendingBillsStore          = require("./modules/operations/pending-bills-s
 const availabilityStore          = require("./modules/inventory/availability-store");
 const { scheduleBackup }             = require("./jobs/daily-backup");
 const { scheduleDailySalesReport }   = require("./jobs/daily-sales-report");
+const { scheduleStoreRefundRetry }   = require("./jobs/store-refund-retry");
 const { getAllCachedTenants,
         getOwnerSetupData,
         updateOwnerSetupData }        = require("./data/owner-setup-store");
@@ -473,6 +474,9 @@ server.listen(env.port, () => {
 
       // Schedule daily sales report email at 11 PM IST
       scheduleDailySalesReport();
+
+      // Retry failed online-store refunds every 15 min
+      scheduleStoreRefundRetry();
     })
     .catch((err) => {
       // Migration errors are non-fatal — server stays up on JSON file fallback

@@ -43,6 +43,12 @@ const {
 const { queueDynoOrderAction } = require("../dynoapis/dynoapis.actions");
 
 const onlineOrdersRouter  = express.Router();   // private (JWT)
+
+/** WhatsApp update to a Plato online-store customer (non-blocking, never throws). */
+function notifyStoreCustomer(tenantId, order, event) {
+  const { notifyOrder } = require("../online-store/store-notify.service");
+  notifyOrder(tenantId, order, event).catch(() => {});
+}
 const webhooksRouter      = express.Router();   // public (no JWT, no rate-limit override)
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -232,11 +238,19 @@ onlineOrdersRouter.post(
     const { outletId, prepMins } = req.body;
     if (!outletId) return res.status(400).json({ error: "outletId required" });
 
-    const updated = updateOnlineOrderStatus(tenantId, outletId, req.params.orderId, "accepted", {
+    // Exactly one accept wins: a second terminal (or auto-accept on another POS)
+    // gets 409 and must not create another KOT. Check + update run in the same
+    // synchronous step, so no other request can interleave.
+    const existing = getOnlineOrders(tenantId, outletId)
+      .find(o => o.id === req.params.orderId || o.orderId === req.params.orderId);
+    if (!existing) return res.status(404).json({ error: "Order not found" });
+    if (existing.status !== "pending") {
+      return res.status(409).json({ error: "Order already handled", status: existing.status, alreadyAccepted: existing.status === "accepted" });
+    }
+    const updated = updateOnlineOrderStatus(tenantId, outletId, existing.id, "accepted", {
       acceptedAt: new Date().toISOString(),
       acceptedBy: req.user?.name || "POS",
     });
-    if (!updated) return res.status(404).json({ error: "Order not found" });
 
     // Persist status change (fire-and-forget)
     updateOnlineOrderInDB(updated.id, {
@@ -248,7 +262,15 @@ onlineOrdersRouter.post(
     let upCallbackFired = false;
     let dynoQueued = false;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order — no aggregator to notify. If paid online, the
+      // restaurant's share is transferred now that it has accepted (non-blocking).
+      if (updated.meta?.paymentStatus === "paid") {
+        const { settleForOrder } = require("../online-store/store-payments.service");
+        settleForOrder(tenantId, updated.id).catch(() => {});
+      }
+      notifyStoreCustomer(tenantId, updated, "accepted");
+    } else if (updated.source === "dyno") {
       // Dyno is a poll model — queue the action for its next /orders/status poll.
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
@@ -292,8 +314,17 @@ onlineOrdersRouter.post(
 
     let upCallbackFired = false;
     let dynoQueued = false;
+    let refund = null;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order: paid by Razorpay → refund the customer in full
+      if (updated.meta?.paymentStatus === "paid") {
+        const { refundForOrder } = require("../online-store/store-payments.service");
+        refund = await refundForOrder(tenantId, outletId, updated.id)
+          .catch(err => { console.error("[store-pay] refund failed:", err.message); return { refunded: false, error: err.message }; });
+      }
+      notifyStoreCustomer(tenantId, updated, "rejected");
+    } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
         resId: updated.resId,
@@ -308,7 +339,7 @@ onlineOrdersRouter.post(
       upCallbackFired = !!getUpCreds(tenantData);
     }
 
-    res.json({ ok: true, order: updated, upCallbackFired, dynoQueued });
+    res.json({ ok: true, order: updated, refund, upCallbackFired, dynoQueued });
   })
 );
 
@@ -335,7 +366,10 @@ onlineOrdersRouter.post(
     let upCallbackFired = false;
     let dynoQueued = false;
 
-    if (updated.source === "dyno") {
+    if (updated.platform === "Store") {
+      // Plato online-store order — no aggregator; tell the customer on WhatsApp
+      notifyStoreCustomer(tenantId, updated, "food_ready");
+    } else if (updated.source === "dyno") {
       queueDynoOrderAction(tenantId, outletId, {
         orderId: updated.orderId,
         resId: updated.resId,
@@ -350,6 +384,43 @@ onlineOrdersRouter.post(
     }
 
     res.json({ ok: true, order: updated, upCallbackFired, dynoQueued });
+  })
+);
+
+/**
+ * POST /online-orders/:orderId/status — Plato online-store orders only.
+ * Moves the order forward after Food Ready: "dispatched" (out for delivery)
+ * and "completed" (delivered / picked up). The customer's tracking page follows.
+ */
+const STORE_FLOW = { accepted: 1, food_ready: 2, dispatched: 3, completed: 4 };
+onlineOrdersRouter.post(
+  "/:orderId/status",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const tenantId = req.user?.tenantId || "default";
+    const { outletId, status } = req.body || {};
+    if (!outletId) return res.status(400).json({ error: "outletId required" });
+    if (!["dispatched", "completed"].includes(status)) return res.status(400).json({ error: "status must be dispatched or completed" });
+
+    const current = getOnlineOrders(tenantId, outletId).find(o => o.id === req.params.orderId || o.orderId === req.params.orderId);
+    if (!current) return res.status(404).json({ error: "Order not found" });
+    if (current.platform !== "Store") return res.status(400).json({ error: "Only online-store orders use this action" });
+    if (status === "dispatched" && current.meta?.mode !== "delivery") return res.status(400).json({ error: "Pickup orders are not dispatched" });
+    if ((STORE_FLOW[current.status] || 0) >= STORE_FLOW[status] || !STORE_FLOW[current.status]) {
+      return res.status(409).json({ error: `Order is ${current.status}; it can't move to ${status}` });
+    }
+
+    const at = new Date().toISOString();
+    const updated = updateOnlineOrderStatus(tenantId, outletId, current.id, status,
+      status === "dispatched" ? { dispatchedAt: at } : { completedAt: at });
+
+    updateOnlineOrderInDB(updated.id, {
+      status,
+      meta: status === "dispatched" ? { dispatchedAt: at } : { completedAt: at },
+    }).catch(() => {});
+
+    notifyStoreCustomer(tenantId, updated, status);
+    res.json({ ok: true, order: updated });
   })
 );
 

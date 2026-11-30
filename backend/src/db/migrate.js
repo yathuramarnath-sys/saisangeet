@@ -280,6 +280,34 @@ async function runMigrations() {
   await queryFn(`CREATE INDEX IF NOT EXISTS idx_advance_orders_status ON advance_orders (status)`);
   await queryFn(`ALTER TABLE advance_orders ADD COLUMN IF NOT EXISTS no_showed_at TIMESTAMPTZ`);
   console.log("[migrate] advance_orders table verified.");
+
+  // ── 7e. Online-store custom domains (+ CORS allow-list cache) ────────────────
+  try {
+    const { ensureStoreDomainsTable } = require("./store-domains.repository");
+    const n = await ensureStoreDomainsTable();
+    console.log(`[migrate] store_domains table verified — ${n} active custom domain(s).`);
+  } catch (err) {
+    console.error("[migrate] Could not set up store_domains table:", err.message);
+  }
+
+  // ── 7f. Online-store customer profiles ─────────────────────────────────────
+  try {
+    const { ensureStoreCustomersTable } = require("./store-customers.repository");
+    await ensureStoreCustomersTable();
+    console.log("[migrate] store_customers table verified.");
+  } catch (err) {
+    console.error("[migrate] Could not set up store_customers table:", err.message);
+  }
+
+  // ── 7g. Online-store payments (orders waiting for Razorpay) ─────────────────
+  try {
+    const { ensureStorePaymentsTable } = require("./store-payments.repository");
+    await ensureStorePaymentsTable();
+    console.log("[migrate] store_payments table verified.");
+  } catch (err) {
+    console.error("[migrate] Could not set up store_payments table:", err.message);
+  }
+
   // ── 7. Owner auth field repair ───────────────────────────────────────────────
   // Scan every tenant for owner accounts with missing email / passwordHash and
   // repair what can be recovered from users_index. Logs critical errors for any
