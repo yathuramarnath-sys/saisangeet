@@ -64,6 +64,7 @@ test("reports routes register owner summary and closing actions", () => {
     { path: "/owner-summary",    methods: ["get"]  },
     { path: "/closing/approve",  methods: ["post"] },
     { path: "/closing/reopen",   methods: ["post"] },
-    { path: "/orders",           methods: ["get"]  }
+    { path: "/orders",           methods: ["get"]  },
+    { path: "/kots",             methods: ["get"]  }
   ]);
 });

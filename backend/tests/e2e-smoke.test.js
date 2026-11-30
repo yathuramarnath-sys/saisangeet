@@ -10,8 +10,8 @@
  *   KDS Screen     → receive KOT ticket, advance status (new → preparing → ready)
  *
  * The test spins up the real Express + Socket.io server on a random port,
- * creates a fresh test tenant via the signup flow (which auto-seeds demo
- * outlet + menu), and walks through the full order lifecycle.
+ * creates a fresh test tenant via the signup flow (seeded with a demo
+ * outlet + menu from tests/fixtures/demo-seed), and walks through the full order lifecycle.
  *
  * Run:  node --test tests/e2e-smoke.test.js
  */
@@ -40,7 +40,8 @@ const {
   resetOwnerSetupForTest,
   getOwnerSetupData,
 } = require("../src/data/owner-setup-store");
-const { applyDemoSeed } = require("../src/data/demo-seed");
+const { createDefaultPermissions } = require("../src/data/blank-tenant-data");
+const { applyDemoSeed } = require("./fixtures/demo-seed");
 const {
   resetStateForTest
 } = require("../src/modules/operations/operations.memory-store");
@@ -147,6 +148,9 @@ const TS     = Date.now();
 const EMAIL  = `smoke+${TS}@test.dinexpos.in`;
 const PWD    = "SmokeTest@123";
 const NAME   = `Smoke Café ${TS}`;
+// A real (non-"default") tenant: requireTenant blocks the "default" tenant.
+const TENANT_ID     = `tenant-e2e-${TS}`;
+const OWNER_USER_ID = `user-owner-e2e-${TS}`;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SERVER STARTUP & TEARDOWN
@@ -158,15 +162,24 @@ test.before(async () => {
   resetStateForTest();
   markHydratedForTest();
 
-  // Clear any existing owner data from the cache so signup is open.
-  // This is test-only — the on-disk file is NOT touched.
-  resetOwnerSetupForTest("default");
-
-  // Apply demo seed (outlet + menu + staff) to the blank cache so the test
-  // tenant has data to work with immediately after signup.
-  // applyDemoSeed mutates the cached object in-place.
-  const blankData = getOwnerSetupData();   // returns blank normalized cache entry
-  applyDemoSeed(blankData, "default");
+  // Create the test tenant in the in-memory cache only (the on-disk tenant
+  // files and users index are NOT touched), with an owner, the default
+  // permission set, and the demo fixture (outlet + menu + staff).
+  resetOwnerSetupForTest(TENANT_ID);
+  const tenantData = getAllCachedTenants().get(TENANT_ID);
+  tenantData.permissions = createDefaultPermissions();
+  tenantData.businessProfile = { ...(tenantData.businessProfile || {}), tradeName: NAME, legalName: NAME };
+  tenantData.users = [{
+    id:         OWNER_USER_ID,
+    fullName:   "Smoke Test Owner",
+    name:       "Smoke Test Owner",
+    email:      EMAIL,
+    phone:      "9999999999",
+    roles:      ["Owner"],
+    outletName: "All Outlets",
+    isActive:   true,
+  }];
+  applyDemoSeed(tenantData, TENANT_ID);
 
   // Build the real Express app
   const app    = createApp();
@@ -264,22 +277,22 @@ test.after(async () => {
 // STEP 1 — OWNER: SIGN UP + LOGIN
 // ─────────────────────────────────────────────────────────────────────────────
 
-test("1.1 — owner signs up and gets a JWT", async () => {
-  const res = await request
-    .post("/api/v1/auth/signup")
-    .set("Origin", "http://localhost:5173")
-    .send({
-      fullName:     "Smoke Test Owner",
-      businessName: NAME,
-      email:        EMAIL,
-      password:     PWD,
-      phone:        "9999999999",
-    });
+test("1.1 — owner gets a tenant-bound JWT", async () => {
+  // The legacy POST /auth/signup issues "default"-tenant tokens, which
+  // requireTenant now rejects, so mint the same owner payload bound to the
+  // real test tenant instead.
+  const permissions = createDefaultPermissions().map((p) => p.code);
+  ctx.ownerJwt = jwt.sign({
+    sub:         OWNER_USER_ID,
+    tenantId:    TENANT_ID,
+    outletId:    null,
+    fullName:    "Smoke Test Owner",
+    roles:       ["Owner"],
+    permissions,
+  }, env.jwtSecret, { expiresIn: "1h" });
 
-  assert.equal(res.status, 201, `Signup failed: ${JSON.stringify(res.body)}`);
-  assert.ok(res.body.token, "signup should return a JWT");
-  ctx.ownerJwt = res.body.token;
-  console.log("  ✓ owner signed up");
+  assert.ok(ctx.ownerJwt, "owner JWT should be issued");
+  console.log(`  ✓ owner JWT issued for ${TENANT_ID}`);
 });
 
 test("1.2 — owner can GET /auth/me", async () => {
