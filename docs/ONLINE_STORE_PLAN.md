@@ -198,3 +198,24 @@ Same model as Tezzu: Plato's Razorpay account collects, each restaurant gets a *
 - **Later:** rider delivery fee as a second transfer to the rider's linked account ([[Plato Delivery]]).
 - **Needs:** Route enabled on Plato's Razorpay account (Dashboard → Route → activate), test keys for development.
 - Saisangeet's existing linked account belongs to Tezzu's Razorpay — it is re-created under Plato.
+
+## Plato vs Tezzu (reviewed 2026-11-30) and what we built
+
+Plato already wins on: one menu shared with the POS (no re-entry, sold-out/prices in sync),
+orders straight into POS Online Orders with KOT, all branches under one link, delivery
+radius from the shop's map pin, and remembered customer details.
+
+Built before the Ambur pilot (branch feat/store-pilot-features):
+1. Logo, banner and description (store_assets table; images resized in the browser).
+2. Opening hours per weekday, closed days, after-midnight closing, clear "Opens tomorrow at …".
+3. Auto-ticking "Get your store live" checklist on the Online Store page.
+4. Customer says "Hi" on WhatsApp → menu link with a View menu button, logged in without OTP
+   (30-min single-use token); "Order on WhatsApp" wa.me link + QR for the owner. Order again
+   on the menu page.
+5. WhatsApp new-order alerts to up to 3 owner/manager phones per branch, plus a reminder if
+   still pending (template plato_staff_order_alert).
+6. Bank account card (Razorpay Route linked account) — waits for Route to be enabled (D2).
+
+After the pilot: restaurant's own WhatsApp number (Embedded Signup, after Meta verification
+and Tech Provider), scheduled delivery/pickup slots, multiple pickup points, table-QR dine-in
+into POS tables, ratings and campaigns, own riders with live tracking.
