@@ -240,7 +240,24 @@ async function listOnlineOrdersForCustomer(tenantId, phone, limit = 20) {
   }
 }
 
+/** Store (Plato online store) order counts for the owner's dashboard tiles. */
+async function storeOrderStats(tenantId) {
+  try {
+    const { rows } = await query(
+      `SELECT COUNT(*) FILTER (WHERE received_at > NOW() - INTERVAL '30 days')::int AS last30,
+              COUNT(*) FILTER (WHERE received_at::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date)::int AS today,
+              COALESCE(SUM(total) FILTER (WHERE received_at > NOW() - INTERVAL '30 days' AND status <> 'rejected'), 0)::float AS sales30
+         FROM online_orders WHERE tenant_id = $1 AND platform = 'Store'`,
+      [tenantId]
+    );
+    return rows[0] || { last30: 0, today: 0, sales30: 0 };
+  } catch {
+    return { last30: 0, today: 0, sales30: 0 };
+  }
+}
+
 module.exports = {
+  storeOrderStats,
   getOnlineOrderById,
   listOnlineOrdersForCustomer,
   ensureOnlineOrdersTable,

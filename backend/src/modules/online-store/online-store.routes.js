@@ -41,7 +41,10 @@ const {
   getPublicStore,
   onlinePaymentsReady,
   setBrandImageVersion,
+  openState,
 } = require("./online-store.service");
+const { storeOrderStats } = require("../online-orders/online-orders.repository");
+const { countStoreCustomers } = require("../../db/store-customers.repository");
 const domains = require("./domains.service");
 const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
@@ -135,7 +138,38 @@ async function buildOverview(tenantId) {
     ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
     : null;
 
+  const profile = getOwnerSetupData().businessProfile || {};
+  const firstLive = outlets.find(o => settings.outlets[o.id]?.enabled);
+  const [orderStats, customers, itemsOnSale] = await Promise.all([
+    storeOrderStats(tenantId),
+    countStoreCustomers(tenantId).catch(() => 0),
+    firstLive ? sellableItemCount(firstLive.id) : 0,
+  ]);
+
   return {
+    profile: {
+      name:    profile.tradeName || profile.legalName || "",
+      phone:   profile.phone || "",
+      email:   profile.email || "",
+      address: [profile.addressLine1, profile.city].filter(Boolean).join(", "),
+    },
+    stats: {
+      ordersToday: orderStats.today,
+      orders30:    orderStats.last30,
+      sales30:     Math.round(orderStats.sales30),
+      customers,
+      itemsOnSale,
+      branchesOpen: outlets.filter(o => {
+        const s = settings.outlets[o.id];
+        return s?.enabled && openState(s).open;
+      }).length,
+      branchesLive: outlets.filter(o => settings.outlets[o.id]?.enabled).length,
+    },
+    branchStatus: Object.fromEntries(outlets.map(o => {
+      const s = settings.outlets[o.id];
+      const st = s ? openState(s) : { open: false };
+      return [o.id, { open: !!(s?.enabled && st.open), reason: s?.enabled ? (st.reason || "") : "Off", today: st.today || null }];
+    })),
     checklist:    await buildChecklist({ settings, outlets, subdomain, custom, platoLink }),
     settings,
     outlets,

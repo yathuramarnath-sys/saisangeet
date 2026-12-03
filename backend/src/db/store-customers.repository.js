@@ -136,7 +136,15 @@ async function lastTenantForPhone(phone) {
   return rows[0]?.tenant_id || null;
 }
 
+async function countStoreCustomers(tenantId) {
+  if (!isDatabaseEnabled()) return [...memory.keys()].filter(k => k.startsWith(`${tenantId}:`)).length;
+  const { rows } = await query(`SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE order_count > 1)::int AS repeat
+                                 FROM store_customers WHERE tenant_id = $1`, [tenantId]);
+  return rows[0]?.n || 0;
+}
+
 module.exports = {
+  countStoreCustomers,
   lastTenantForPhone,
   ensureStoreCustomersTable,
   getStoreCustomer,
