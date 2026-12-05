@@ -818,7 +818,7 @@ async function recordSplitBillHandler(req, res) {
  * order is already fully paid — that error is caught and swallowed (idempotent for over-pay).
  */
 async function devicePaymentHandler(req, res) {
-  const { outletId, tableId, method, amount, label, reference } = req.body;
+  const { outletId, tableId, method, amount, label, reference, tip, tipWaiter } = req.body;
   const tenantId = req.user?.tenantId || "default";
   const io = req.app.locals.io;
   if (io && outletId) {
@@ -833,6 +833,8 @@ async function devicePaymentHandler(req, res) {
         label:     label  || String(method || "cash").toUpperCase(),
         amount:    Number(amount) || 0,
         reference,
+        tip,
+        tipWaiter,
         actorName: req.user?.name || "POS"
       });
     } catch (err) {
@@ -1369,7 +1371,13 @@ async function correctClosedOrderPaymentsHandler(req, res) {
   const tenantId = req.user?.tenantId || "default";
 
   const { updateOrderPayments } = require("./closed-orders-store");
-  const cleanPayments = payments.map(p => ({ method: p.method, amount: Number(p.amount) || 0 }));
+  const { cleanTip } = require("./tips");
+  const cleanPayments = payments.map(p => ({
+    method: p.method,
+    amount: Number(p.amount) || 0,
+    ...(p.reference ? { reference: String(p.reference).slice(0, 60) } : {}),
+    ...cleanTip(p),
+  }));
   const updated = await updateOrderPayments(tenantId, outletId, closedAt, cleanPayments, req.user?.name || null);
   if (!updated) return res.status(404).json({ error: "Closed order not found" });
 

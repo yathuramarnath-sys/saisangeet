@@ -2665,7 +2665,9 @@ export function App() {
                 method:    p.method,
                 label:     p.label || String(p.method || "cash").toUpperCase(),
                 amount:    p.amount,
-                reference: p.reference
+                reference: p.reference,
+                tip:       p.tip,
+                tipWaiter: p.tipWaiter
               });
               if (result?.order) lastServerOrder = result.order;
             } catch (err) {
@@ -3800,6 +3802,38 @@ export function App() {
     api.post("/shifts/movement", { movement }).catch(err => console.error("Movement sync failed:", err.message));
   }
 
+  /** Day End → "Pay" a waiter's card/UPI tips in cash: recorded as a "Tip payout" cash-out. */
+  async function handleTipPayout(waiter, amount) {
+    const shift = activeShift || loadActiveShift();
+    const movement = {
+      id:           `mv-${Date.now()}`,
+      shiftId:      shift?.id || null,
+      cashier:      shift?.cashier || cashierName || "POS",
+      outlet:       shift?.outlet || outlet?.name || "",
+      outletId:     outlet?.id || branchConfig?.outletId || null,
+      type:         "out",
+      amount:       Number(amount) || 0,
+      reason:       "Tip payout",
+      waiter,
+      notes:        waiter,
+      authorizedBy: cashierName || "POS",
+      time:         new Date().toISOString(),
+    };
+    try { lsSet("pos_cash_movements", [...(lsGet("pos_cash_movements", []) || []), movement]); } catch {}
+    let updatedShift = null;
+    if (shift?.id) {
+      try {
+        const active = (lsGet("pos_active_shifts", []) || []).map(s =>
+          s.id === shift.id ? { ...s, cashOut: (s.cashOut || 0) + movement.amount } : s);
+        lsSet("pos_active_shifts", active);
+        updatedShift = active.find(s => s.id === shift.id) || null;
+      } catch {}
+    }
+    if (updatedShift) setActiveShift(updatedShift);
+    showToast(`Tip paid · ${waiter} · ₹${movement.amount}`);
+    await api.post("/shifts/movement", { movement }).catch(err => console.error("Tip payout sync failed:", err.message));
+  }
+
   function handleShiftClosed(closedShift) {
     setShowCloseShift(false);
     if (closedShift) {
@@ -4594,6 +4628,7 @@ export function App() {
               setSelectedTableId(null);
             }
           }}
+          onTipPayout={handleTipPayout}
           onPrint={async (report) => {
             // Build printable HTML for day end report
             const now = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
@@ -4602,6 +4637,9 @@ export function App() {
               .join("");
             const topRows = (report.top5 || [])
               .map((it, i) => `<tr><td>#${i+1} ${it.name} ×${it.qty}</td><td class="r">${Number(it.revenue).toLocaleString("en-IN",{minimumFractionDigits:2})}</td></tr>`)
+              .join("");
+            const tipRows = (report.tips?.byWaiter || [])
+              .map(w => `<tr><td>${String(w.waiter).replace(/[<>&"]/g, "")} (${w.bills})${w.due > 0 ? " · due" : " · paid"}</td><td class="r">${Number(w.tips).toLocaleString("en-IN",{minimumFractionDigits:2})}</td></tr>`)
               .join("");
             const catRows = (report.categories || [])
               .map(c => `<tr><td>${c.name}</td><td class="r">${Number(c.revenue).toLocaleString("en-IN",{minimumFractionDigits:2})}</td></tr>`)
@@ -4632,6 +4670,7 @@ export function App() {
 <div class="section">Payment Breakdown</div>
 <table>${payRows}</table>
 <hr/>
+${tipRows ? `<div class="section">Waiter Tips (not in sales)</div><table>${tipRows}</table><hr/>` : ""}
 <div class="section">Top 5 Items</div>
 <table>${topRows}</table>
 <hr/>

@@ -944,6 +944,43 @@ async function _getOrdersForRange(tenantId, { dateFrom, dateTo, outletId } = {})
   return pgOrders;
 }
 
+/**
+ * Waiter tips (card / UPI) for a date range: per-waiter totals, payouts made,
+ * and every tipped payment with its bill number and reference.
+ */
+async function fetchTipsReport(tenantId, { dateFrom, dateTo, outletId } = {}) {
+  const { summarizeTips } = require("../operations/tips");
+  const { getShifts }     = require("../operations/shifts-store");
+  const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const from = dateFrom || todayStr, to = dateTo || todayStr;
+
+  const orders = await _getOrdersForRange(tenantId, { dateFrom: from, dateTo: to, outletId });
+  const istDay = (t) => new Date(t || 0).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const movements = (getShifts(tenantId)?.movements || []).filter(m => {
+    const d = istDay(m.time);
+    return d >= from && d <= to && (!outletId || !m.outletId || String(m.outletId) === String(outletId));
+  });
+
+  const payments = [];
+  for (const o of orders) {
+    for (const p of o.payments || []) {
+      if (!(Number(p.tip) > 0)) continue;
+      payments.push({
+        billNo: o.billNo || o.orderNumber || null, closedAt: o.closedAt || null, outletName: o.outletName || null,
+        method: p.method, amount: Number(p.amount) || 0, tip: Number(p.tip), waiter: p.tipWaiter || o.assignedWaiter || "Unassigned",
+        reference: p.reference || null,
+      });
+    }
+  }
+  payments.sort((a, b) => String(b.closedAt).localeCompare(String(a.closedAt)));
+
+  const payouts = movements
+    .filter(m => m.type === "out" && m.reason === "Tip payout")
+    .map(m => ({ time: m.time, waiter: m.waiter || m.notes || "", amount: Number(m.amount) || 0, cashier: m.cashier || "" }));
+
+  return { dateFrom: from, dateTo: to, ...summarizeTips(orders, movements), payments, payouts };
+}
+
 async function fetchOwnerSummary(tenantId, { dateFrom, dateTo, outletId } = {}) {
   await syncOperationsState();
   return buildOwnerSummary(tenantId, { dateFrom, dateTo, outletId });
@@ -1100,6 +1137,7 @@ async function reopenBusinessDay(actor = { name: "Owner", role: "Owner" }, tenan
 }
 
 module.exports = {
+  fetchTipsReport,
   fetchOwnerSummary,
   approveClosing,
   reopenBusinessDay,

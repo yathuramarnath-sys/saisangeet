@@ -380,6 +380,12 @@ operationsRouter.get("/day-end", requireAuth, asyncHandler(async (req, res) => {
     totalDiscount += Number(order.discountAmount || 0);
   }
 
+  // Tips owed to waiters (card / UPI tips), minus tip payouts already made today
+  const { summarizeTips, movementsOn } = require("./tips");
+  const { getShifts } = require("./shifts-store");
+  const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const tips = summarizeTips(orders, movementsOn(getShifts(tenantId)?.movements || [], todayStr, outletId));
+
   // Top 5 items by quantity
   const top5 = Object.entries(itemSales)
     .sort((a, b) => b[1].qty - a[1].qty)
@@ -400,6 +406,7 @@ operationsRouter.get("/day-end", requireAuth, asyncHandler(async (req, res) => {
     paymentTotals,
     top5,
     categories,
+    tips,
   });
 }));
 

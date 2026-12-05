@@ -10371,3 +10371,27 @@ input, select, textarea {
 
 
 .oo-item-note { font-style: italic; color: #b45309; font-size: 0.92em; }
+
+/* ── Payment sheet: tip on card / UPI ───────────────────────────────────── */
+.pay2-tip { margin-top: 12px; padding: 12px; border: 1px dashed #e5c9b3; border-radius: 12px; background: #fffaf6; }
+.pay2-tip-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+.pay2-tip-head small { font-weight: 400; color: #8a8a8a; font-size: 12px; }
+.pay2-tip-head strong { color: #15803d; }
+.pay2-tip-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.pay2-tip-chip { border: 1px solid #ddd; background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.pay2-tip-chip.active { border-color: #C25413; background: #C25413; color: #fff; }
+.pay2-tip-input { width: 96px; border: 1px solid #ddd; border-radius: 999px; padding: 7px 12px; font-size: 13px; }
+.pay2-tip-input:focus { border-color: #C25413; outline: none; }
+.pay2-tip-waiter { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.pay2-tip-waiter span { color: #555; white-space: nowrap; }
+.pay2-tip-waiter input { flex: 1; border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.pay2-tip-waiter input:focus { border-color: #C25413; outline: none; }
+
+/* ── Day End: waiter tips ───────────────────────────────────────────────── */
+.dayend-tip-row { display: grid !important; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; }
+.dayend-tip-row small { color: #888; font-weight: 400; }
+.dayend-tip-pay { border: none; background: #15803d; color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.dayend-tip-pay:disabled { opacity: .6; }
+.dayend-tip-paid { font-size: 12px; color: #15803d; font-weight: 600; white-space: nowrap; }
+.dayend-tip-total { font-weight: 700; border-top: 1px dashed #ddd; margin-top: 4px; padding-top: 6px; }
+.dayend-tip-note { font-size: 11px; color: #888; margin: 6px 0 0; }

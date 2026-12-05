@@ -975,7 +975,9 @@ function addOrderPayment(tableId, payload, actor = "System") {
     id: payload.id || `payment-${Date.now()}`,
     method: payload.method || "cash",
     label: payload.label || String(payload.method || "cash").toUpperCase(),
-    amount
+    amount,
+    ...(payload.reference ? { reference: String(payload.reference).slice(0, 60) } : {}),
+    ...require("./tips").cleanTip(payload),
   });
   order.notes = "Payment collected";
   appendAudit(order, buildAuditEntry("Payment added", actor, "Now"));

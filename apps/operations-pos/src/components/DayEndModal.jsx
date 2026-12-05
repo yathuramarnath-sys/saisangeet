@@ -112,11 +112,27 @@ function computeLocalReport(outletId) {
   };
 }
 
-export function DayEndModal({ orders, outlet, outletId: outletIdProp, tableAreas, onClose, onPrint }) {
+export function DayEndModal({ orders, outlet, outletId: outletIdProp, tableAreas, onClose, onPrint, onTipPayout }) {
   const [stage,   setStage]   = useState("checking"); // checking | blocked | loading | ready | error
   const [blocks,  setBlocks]  = useState([]);
   const [report,  setReport]  = useState(null);
   const [printing,setPrinting]= useState(false);
+  const [payingTip, setPayingTip] = useState("");
+
+  /** Pay a waiter's outstanding tips in cash → cash-out movement; update the report in place. */
+  async function payTip(w) {
+    if (!window.confirm(`Pay ₹${fmt(w.due)} tips to ${w.waiter} in cash from the drawer?`)) return;
+    setPayingTip(w.waiter);
+    try {
+      await onTipPayout(w.waiter, w.due);
+      setReport(r => {
+        const byWaiter = r.tips.byWaiter.map(x => x.waiter === w.waiter ? { ...x, paid: x.paid + x.due, due: 0 } : x);
+        return { ...r, tips: { ...r.tips, byWaiter, paid: r.tips.paid + w.due, due: Math.max(0, r.tips.due - w.due) } };
+      });
+    } finally {
+      setPayingTip("");
+    }
+  }
 
   useEffect(() => {
     runPreChecks();
@@ -313,6 +329,32 @@ export function DayEndModal({ orders, outlet, outletId: outletIdProp, tableAreas
                     ))
                   }
                 </div>
+
+                {/* Waiter tips (card / UPI) — cashier pays them out in cash */}
+                {report.tips?.total > 0 && (
+                  <div className="dayend-section dayend-tips">
+                    <div className="dayend-section-title">🙏 Waiter Tips (card / UPI)</div>
+                    {report.tips.byWaiter.map(w => (
+                      <div key={w.waiter} className="dayend-row dayend-tip-row">
+                        <span>{w.waiter} <small>· {w.bills} bill{w.bills === 1 ? "" : "s"}</small></span>
+                        <span className="dayend-row-val">{fmt(w.tips)}</span>
+                        {w.due > 0 && onTipPayout ? (
+                          <button type="button" className="dayend-tip-pay" disabled={payingTip === w.waiter}
+                            onClick={() => payTip(w)}>
+                            {payingTip === w.waiter ? "…" : `Pay ₹${fmt(w.due)}`}
+                          </button>
+                        ) : (
+                          <span className="dayend-tip-paid">{w.due > 0 ? `Due ₹${fmt(w.due)}` : "✓ Paid"}</span>
+                        )}
+                      </div>
+                    ))}
+                    <div className="dayend-row dayend-tip-total">
+                      <span>Total tips · paid {fmt(report.tips.paid)}</span>
+                      <span className="dayend-row-val">{fmt(report.tips.total)}</span>
+                    </div>
+                    <p className="dayend-tip-note">Tips are not part of sales. Paying out records a "Tip payout" cash-out from the drawer.</p>
+                  </div>
+                )}
 
                 {/* Top 5 items */}
                 <div className="dayend-section">
