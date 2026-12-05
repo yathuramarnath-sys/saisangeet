@@ -555,7 +555,13 @@ storePublicRouter.get("/whatsapp/webhook", (req, res) => {
 });
 
 storePublicRouter.post("/whatsapp/webhook", (req, res) => {
-  if (!whatsapp.verifySignature(req.rawBody, req.headers["x-hub-signature-256"])) return res.sendStatus(401);
+  if (!whatsapp.verifySignature(req.rawBody, req.headers["x-hub-signature-256"])) {
+    console.warn("[whatsapp] webhook REJECTED: signature mismatch — check META_WA_APP_SECRET matches App settings → Basic → App secret");
+    return res.sendStatus(401);
+  }
+  const counts = (req.body?.entry || []).flatMap(e => e.changes || [])
+    .reduce((a, c) => ({ m: a.m + (c.value?.messages?.length || 0), s: a.s + (c.value?.statuses?.length || 0) }), { m: 0, s: 0 });
+  console.log(`[whatsapp] webhook received: ${counts.m} message(s), ${counts.s} status update(s)`);
   for (const entry of req.body?.entry || []) {
     for (const change of entry.changes || []) {
       const v = change.value || {};
