@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { PartnerMarketplace } from "./PartnerMarketplace";
 import { api } from "../../lib/api";
 
 /**
@@ -59,9 +59,92 @@ function Steps({ items }) {
   );
 }
 
+// ── PhonePe Business (account-wide, saved on its own) ──────────────────────
+
+function PhonePeConnect({ phonePe, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ merchantId: "", saltKey: "", saltIndex: "1", mode: "UAT" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg]   = useState(null);
+  const set = (p) => setForm(f => ({ ...f, ...p }));
+
+  useEffect(() => {
+    if (phonePe) setForm({ merchantId: phonePe.merchantId || "", saltKey: "", saltIndex: phonePe.saltIndex || "1", mode: phonePe.mode || "UAT" });
+  }, [phonePe]);
+
+  async function save(enabled) {
+    setMsg(null);
+    if (enabled) {
+      if (!looksLikeMid(form.merchantId)) { setMsg(["err", "PhonePe Merchant ID looks wrong — copy it from PhonePe Business → Developer settings."]); return; }
+      if (!form.saltKey.trim() && !phonePe?.saltKeySet) { setMsg(["err", "Paste the Salt Key."]); return; }
+    }
+    setBusy(true);
+    try {
+      await api.post("/payments/phonepe/config", { ...form, merchantId: form.merchantId.trim(), enabled });
+      const fresh = await api.get("/payments/phonepe/config");
+      onSaved(fresh);
+      setForm(f => ({ ...f, saltKey: "" }));
+      setMsg(["ok", enabled ? "✓ PhonePe connected — the POS shows a PhonePe QR button" : "PhonePe turned off"]);
+      if (enabled) setOpen(false);
+    } catch (err) {
+      setMsg(["err", err?.message || "Could not save"]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const connected = !!phonePe?.configured;
+  return (
+    <div className="pm-provider pm-provider-alt">
+      <div className="pm-provider-head">
+        <strong>PhonePe Business</strong>
+        {connected ? <Badge tone={phonePe.mode === "PRODUCTION" ? "ok" : "warn"}>{phonePe.mode === "PRODUCTION" ? "Connected" : "Connected · Test"}</Badge> : <Badge tone="muted">Not connected</Badge>}
+      </div>
+      <p>Already use PhonePe Business? Connect it and the POS shows a PhonePe QR that confirms the bill by itself. Works for all outlets.</p>
+      {!open && (
+        <button type="button" className="pm-link pm-link-btn" onClick={() => setOpen(true)}>{connected ? "Change PhonePe keys →" : "Connect PhonePe →"}</button>
+      )}
+      {open && (
+        <div className="pm-pp-form">
+          <details className="pm-help">
+            <summary>Where do I find these? (2 min)</summary>
+            <Steps items={[
+              "Log in to business.phonepe.com on a computer.",
+              "Open Developer settings / API keys and choose Production.",
+              "Copy the Merchant ID, Salt Key and Salt Index here.",
+            ]} />
+          </details>
+          <label className="pm-field"><span>Merchant ID</span>
+            <input value={form.merchantId} onChange={e => set({ merchantId: e.target.value })} autoComplete="off" name="phonepe-mid" placeholder="e.g. PLATOSHOP123" /></label>
+          <div className="pmk-row">
+            <label className="pm-field"><span>Salt Key</span>
+              <input type="password" value={form.saltKey} onChange={e => set({ saltKey: e.target.value })} autoComplete="new-password" name="phonepe-key"
+                placeholder={phonePe?.saltKeySet ? "•••••••• saved — leave empty to keep" : "Paste the salt key"} /></label>
+            <label className="pm-field pm-field-xs"><span>Salt Index</span>
+              <input value={form.saltIndex} onChange={e => set({ saltIndex: e.target.value.replace(/\D/g, "").slice(0, 3) })} inputMode="numeric" /></label>
+          </div>
+          <div className="pm-env">
+            <span>Mode</span>
+            <div className="pm-seg">
+              <button type="button" className={form.mode === "PRODUCTION" ? "active" : ""} onClick={() => set({ mode: "PRODUCTION" })}>Live</button>
+              <button type="button" className={form.mode !== "PRODUCTION" ? "active" : ""} onClick={() => set({ mode: "UAT" })}>Test</button>
+            </div>
+          </div>
+          <div className="pm-pp-actions">
+            {connected && <button type="button" className="btn-outline" disabled={busy} onClick={() => save(false)}>Turn off</button>}
+            <button type="button" className="btn-outline" onClick={() => { setOpen(false); setMsg(null); }}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : "Connect PhonePe"}</button>
+          </div>
+        </div>
+      )}
+      {msg && <p className={msg[0] === "ok" ? "pm-ok" : "pm-err"}>{msg[1]}</p>}
+    </div>
+  );
+}
+
 // ── UPI / QR ─────────────────────────────────────────────────────────────────
 
-function UpiCard({ upi, set, phonePe }) {
+function UpiCard({ upi, set, phonePe, setPhonePe, onApply }) {
   const mode = upi.mode;
   const paytmReady = mode === "paytm_dynamic" && looksLikeMid(upi.paytmMerchantId) && (upi.paytmMerchantKeySet || upi.paytmMerchantKey);
   const status = !upi.enabled ? ["off", "Off"]
@@ -149,14 +232,8 @@ function UpiCard({ upi, set, phonePe }) {
                 )}
               </div>
 
-              <div className="pm-provider pm-provider-alt">
-                <div className="pm-provider-head">
-                  <strong>PhonePe Business</strong>
-                  {phonePe?.configured ? <Badge tone="ok">Connected</Badge> : <Badge tone="muted">Not connected</Badge>}
-                </div>
-                <p>Prefer PhonePe? Connect it once and the POS shows a PhonePe QR button that also auto-confirms.</p>
-                <Link to="/integrations" className="pm-link">{phonePe?.configured ? "Manage PhonePe →" : "Connect PhonePe →"}</Link>
-              </div>
+              <PhonePeConnect phonePe={phonePe} onSaved={setPhonePe} />
+              <p className="pm-help-note">No Paytm or PhonePe business account? <button type="button" className="pm-link pm-link-btn" onClick={() => onApply("qr")}>Apply through Plato →</button></p>
             </>
           )}
 
@@ -186,7 +263,7 @@ function UpiCard({ upi, set, phonePe }) {
 
 // ── Card machine ─────────────────────────────────────────────────────────────
 
-function CardCard({ card, set }) {
+function CardCard({ card, set, onApply }) {
   const status = !card.enabled ? ["off", "Off"] : card.hasEdc ? ["muted", "Manual entry"] : ["warn", "Add machine"];
   return (
     <section className={`pm-card ${card.enabled ? "" : "is-off"}`}>
@@ -198,6 +275,13 @@ function CardCard({ card, set }) {
         </div>
         <Toggle checked={card.enabled} onChange={v => set({ enabled: v })} label="Card on/off" />
       </header>
+
+      {!card.enabled && (
+        <div className="pm-card-foot">
+          <span>No card machine yet?</span>
+          <button type="button" className="pm-link pm-link-btn" onClick={() => onApply("card")}>Get a Plato-linked machine →</button>
+        </div>
+      )}
 
       {card.enabled && (
         <div className="pm-card-body">
@@ -223,12 +307,16 @@ function CardCard({ card, set }) {
 
           <div className="pm-soon">
             <strong>Coming soon — no typing on the machine</strong>
-            <p>The bill amount goes from the POS to the machine and the bill closes itself after payment. We're integrating with <b>Razorpay POS</b> and <b>Pine Labs</b> first.</p>
+            <p>With a Plato-linked machine the bill amount goes from the POS to the machine and the bill closes itself after payment. Rolling out partner by partner.</p>
           </div>
 
-          {!card.hasEdc && (
-            <p className="pm-help-note">Need a machine? Ask your bank, or the Plato team can connect you with our payment partners for a rental machine that works with Plato.</p>
-          )}
+          <div className="pm-apply-cta">
+            <div>
+              <strong>{card.hasEdc ? "Want a Plato-linked machine?" : "Need a card machine?"}</strong>
+              <p>Apply through Plato — we compare partner offers and set the machine up to work with your POS.</p>
+            </div>
+            <button type="button" className="btn-primary" onClick={() => onApply("card")}>See machines</button>
+          </div>
 
           <label className="pm-field pm-field-inline">
             <span>POS button name</span>
@@ -278,6 +366,7 @@ export function PaymentConfigPage() {
   const [error, setError]           = useState(null);
   const [loading, setLoading]       = useState(true);
   const [phonePe, setPhonePe]       = useState(null);
+  const [applyFocus, setApplyFocus] = useState(null);
 
   useEffect(() => {
     api.get("/outlets").then(list => {
@@ -343,6 +432,11 @@ export function PaymentConfigPage() {
 
   const outlet = outlets.find(o => o.id === selectedId);
 
+  function openApply(kind) {
+    setApplyFocus({ kind, at: Date.now() });
+    requestAnimationFrame(() => document.getElementById("pm-partners")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
   return (
     <div className="page-shell pm-page">
       <header className="pm-hero">
@@ -376,8 +470,8 @@ export function PaymentConfigPage() {
           <p className="pm-outlet-label">Settings for <strong>{outlet.name}</strong></p>
 
           <div className="pm-grid">
-            <UpiCard upi={config.upi} set={setMethod("upi")} phonePe={phonePe} />
-            <CardCard card={config.card} set={setMethod("card")} />
+            <UpiCard upi={config.upi} set={setMethod("upi")} phonePe={phonePe} setPhonePe={setPhonePe} onApply={openApply} />
+            <CardCard card={config.card} set={setMethod("card")} onApply={openApply} />
             <SimpleCard icon="💵" title="Cash" sub="Counted in the drawer at shift close"
               cfg={config.cash} set={setMethod("cash")} placeholder="Cash"
               customer="Pays cash at the counter or table."
@@ -387,6 +481,8 @@ export function PaymentConfigPage() {
               customer="Regular / corporate customers pay later."
               staff="Pick the customer when billing. Dues show in Credit Ledger until collected." />
           </div>
+
+          <PartnerMarketplace outlets={outlets} selectedOutletId={selectedId} focusKind={applyFocus} />
 
           <div className={`pm-save ${dirty ? "dirty" : ""}`}>
             <span className="pm-save-msg">

@@ -231,4 +231,37 @@ async function sendNewLeadNotification({ name, restaurant, phone, email, outlets
   }
 }
 
-module.exports = { sendWelcomeEmail, sendPasswordResetEmail, sendNewLeadNotification };
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/**
+ * Tell the Plato team (BACKUP_EMAIL) that an owner applied for a card machine
+ * or QR account through our partners. Plato calls the owner, then submits the
+ * application in the partner's referral dashboard (so the commission is ours).
+ */
+async function sendPaymentApplicationNotification({ restaurant, offering, details }) {
+  if (!env.backupEmail || !env.resendApiKey) {
+    console.log(`[email] BACKUP_EMAIL/RESEND_API_KEY not configured. Skipping payment application email for ${restaurant}`);
+    return;
+  }
+  const rows = [
+    ["Restaurant", restaurant], ["Asked for", offering.title], ["Partner", offering.partner],
+    ["Outlet", details.outletName], ["Contact", details.contactName], ["Phone", details.phone],
+    ["Email", details.email], ["Monthly card/UPI sales", details.monthlySales], ["Best time to call", details.callTime],
+    ["Note", details.note],
+  ].filter(([, v]) => v);
+  const html = `<!DOCTYPE html><html><body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f4f7;margin:0;padding:0;">
+  <div style="max-width:540px;margin:40px auto;background:#fff;border-radius:12px;overflow:hidden;">
+    <div style="background:#0F766E;padding:20px 28px;"><h1 style="color:#fff;margin:0;font-size:17px;">New payment partner application</h1></div>
+    <div style="padding:24px 28px;"><table style="width:100%;font-size:14px;border-collapse:collapse;">
+      ${rows.map(([k, v]) => `<tr><td style="padding:6px 0;color:#6b7280;width:45%;">${esc(k)}</td><td style="padding:6px 0;font-weight:600;">${esc(v)}</td></tr>`).join("")}
+    </table>
+    <p style="font-size:13px;color:#6b7280;margin-top:18px;">Call the owner within 1 working day, then submit through our partner/referral account so the commission is tracked. Update the status in the Plato admin console.</p></div>
+  </div></body></html>`;
+  const { error } = await getResend().emails.send({
+    from: env.emailFrom, to: env.backupEmail,
+    subject: `Payment application — ${offering.title} — ${restaurant}`, html,
+  });
+  if (error) throw new Error(error.message || "Resend email failed");
+}
+
+module.exports = { sendWelcomeEmail, sendPasswordResetEmail, sendNewLeadNotification, sendPaymentApplicationNotification };

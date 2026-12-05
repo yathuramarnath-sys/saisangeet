@@ -637,7 +637,88 @@ function ClientsDashboard({ user, onLogout }) {
             </div>
           )}
         </div>
+        <PaymentApplicationsPanel />
       </div>
+    </div>
+  );
+}
+
+// ── Payment partner applications (card machine / QR via Plato) ──────────────
+const PA_STATUS_LABEL = { new: "New", contacted: "Called owner", with_partner: "Sent to partner", installed: "Installed", closed: "Closed" };
+
+function PaymentApplicationsPanel() {
+  const [apps, setApps]       = useState([]);
+  const [filter, setFilter]   = useState("open");
+  const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState("");
+  const [savingId, setSavingId] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try { setApps((await apiFetch("/admin/payment-applications")).applications || []); }
+    catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function update(id, patch) {
+    setSavingId(id);
+    try {
+      const { application } = await apiFetch(`/admin/payment-applications/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+      setApps(list => list.map(a => a.id === id ? application : a));
+    } catch (e) { alert(e.message); }
+    finally { setSavingId(null); }
+  }
+
+  const shown = apps.filter(a => filter === "all" ? true : filter === "open" ? ["new", "contacted", "with_partner"].includes(a.status) : a.status === filter);
+  const newCount = apps.filter(a => a.status === "new").length;
+
+  return (
+    <div className="admin-panel" style={{ marginTop: 24 }}>
+      <div className="admin-panel-head">
+        <h3>Payment applications {newCount > 0 && <span style={{ background: "#FF5A1F", color: "#fff", borderRadius: 999, padding: "1px 8px", fontSize: 12, marginLeft: 6 }}>{newCount} new</span>}</h3>
+        <div className="admin-panel-actions">
+          <select className="admin-search" style={{ maxWidth: 180 }} value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="open">Open</option>
+            <option value="all">All</option>
+            {Object.entries(PA_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <button className="admin-btn-ghost" onClick={load}>↺ Refresh</button>
+        </div>
+      </div>
+      <p className="admin-muted" style={{ margin: "0 16px 10px", fontSize: 12.5 }}>
+        Call the owner within 1 working day, then submit through our partner / referral account so the commission is tracked. Save the partner's reference here.
+      </p>
+      {loading ? <div className="admin-empty">Loading…</div>
+        : error ? <div className="admin-empty error">{error}</div>
+        : shown.length === 0 ? <div className="admin-empty">No applications.</div>
+        : (
+          <div className="admin-table-wrap">
+            <div className="admin-table-head admin-table-head-7">
+              <span>Restaurant</span><span>Asked for</span><span>Contact</span><span>Sales / call</span><span>Applied</span><span>Status</span><span>Partner ref · note</span>
+            </div>
+            {shown.map(a => (
+              <div key={a.id} className="admin-table-row admin-table-row-7">
+                <span><strong>{a.details?.restaurant}</strong><br /><small className="admin-muted">{a.details?.outletName}</small></span>
+                <span>{a.offering?.title || a.offeringId}<br /><small className="admin-muted">{a.offering?.partner}</small></span>
+                <span>{a.details?.contactName}<br /><a href={`tel:+91${a.details?.phone}`}>{a.details?.phone}</a>{a.details?.email && <><br /><small>{a.details.email}</small></>}</span>
+                <span><small>{a.details?.monthlySales || "—"}<br />{a.details?.callTime}</small>{a.details?.note && <><br /><small className="admin-muted">“{a.details.note}”</small></>}</span>
+                <span><small>{fmtDate(a.createdAt)}</small></span>
+                <span>
+                  <select value={a.status} disabled={savingId === a.id} onChange={e => update(a.id, { status: e.target.value })}>
+                    {Object.entries(PA_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                </span>
+                <span>
+                  <input defaultValue={a.admin?.partnerRef || ""} placeholder="Partner ref / lead ID" style={{ width: "100%", marginBottom: 4 }}
+                    onBlur={e => e.target.value !== (a.admin?.partnerRef || "") && update(a.id, { partnerRef: e.target.value })} />
+                  <input defaultValue={a.admin?.note || ""} placeholder="Note (rate offered, commission…)" style={{ width: "100%" }}
+                    onBlur={e => e.target.value !== (a.admin?.note || "") && update(a.id, { note: e.target.value })} />
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
     </div>
   );
 }

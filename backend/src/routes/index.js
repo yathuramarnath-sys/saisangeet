@@ -33,6 +33,7 @@ const { counterRouter }    = require("../modules/counter/counter.routes");
 const { onlineOrdersRouter } = require("../modules/online-orders/online-orders.routes");
 const { phonePeRouter }      = require("../modules/phonepe/phonepe.routes");
 const { paytmRouter }        = require("../modules/paytm/paytm.routes");
+const { paymentPartnersRouter, adminPaymentApplicationsRouter } = require("../modules/payment-partners/payment-partners.routes");
 const { borzoRouter }        = require("../modules/borzo/borzo.routes");
 const { zohoRouter, handleZohoCallback } = require("../modules/zoho/zoho.routes");
 const { settlementsRouter }  = require("../modules/settlements/settlements.routes");
@@ -89,6 +90,7 @@ apiRouter.use("/auth", authRouter);
 // Admin console — default-tenant owner only; mounted before requireTenant
 // because requireTenant blocks tenantId === "default".
 apiRouter.use("/admin/clients", clientsRouter);
+apiRouter.use("/admin/payment-applications", adminPaymentApplicationsRouter);
 
 // Public device route — POS terminal setup, no auth required.
 // Must be mounted before requireTenant so devices can link without a JWT.
@@ -129,6 +131,7 @@ apiRouter.use("/counter",        counterRouter);
 apiRouter.use("/online-orders",    onlineOrdersRouter);
 apiRouter.use("/payments/phonepe", phonePeRouter);
 apiRouter.use("/payments/paytm",   paytmRouter);
+apiRouter.use("/payments/partners", paymentPartnersRouter);
 apiRouter.use("/delivery/borzo",   borzoRouter);
 apiRouter.use("/integrations/zoho", zohoRouter);
 apiRouter.use("/settlements",        settlementsRouter);

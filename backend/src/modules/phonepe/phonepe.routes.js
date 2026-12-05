@@ -11,6 +11,7 @@
  *   POST /webhooks/phonepe            — PhonePe payment callback
  */
 
+const { requirePermission } = require("../../middleware/require-permission");
 const express        = require("express");
 const { requireAuth }    = require("../../middleware/require-auth");
 const { asyncHandler }   = require("../../utils/async-handler");
@@ -180,7 +181,7 @@ phonePeRouter.get(
 // ─────────────────────────────────────────────────────────────────────────────
 phonePeRouter.post(
   "/config",
-  requireAuth,
+  requireAuth, requirePermission("outlets.manage"),
   asyncHandler(async (req, res) => {
     const tenantId = req.user?.tenantId || "default";
     const { merchantId, saltKey, saltIndex, mode, enabled } = req.body;
@@ -190,7 +191,8 @@ phonePeRouter.post(
         ...d,
         phonePe: {
           merchantId: merchantId ?? d.phonePe?.merchantId ?? "",
-          saltKey:    saltKey    ?? d.phonePe?.saltKey    ?? "",
+          // Blank key = keep the saved one (the browser never receives it)
+          saltKey:    (typeof saltKey === "string" && saltKey.trim()) ? saltKey.trim() : (d.phonePe?.saltKey ?? ""),
           saltIndex:  saltIndex  ?? d.phonePe?.saltIndex  ?? "1",
           mode:       mode       ?? d.phonePe?.mode       ?? "UAT",
           enabled:    enabled    ?? d.phonePe?.enabled    ?? false,

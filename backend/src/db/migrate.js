@@ -308,6 +308,15 @@ async function runMigrations() {
     console.error("[migrate] Could not set up store_payments table:", err.message);
   }
 
+  // ── 7g2. Payment partner applications (card machine / QR via Plato) ─────────
+  try {
+    const { ensurePaymentApplicationsTable } = require("./payment-applications.repository");
+    await ensurePaymentApplicationsTable();
+    console.log("[migrate] payment_applications table verified.");
+  } catch (err) {
+    console.error("[migrate] Could not set up payment_applications table:", err.message);
+  }
+
   // ── 7h. Online-store images (logo, banner) ──────────────────────────────────
   try {
     const { ensureStoreAssetsTable } = require("./store-assets.repository");
