@@ -21,6 +21,48 @@ function generateSyncCode() {
   return `${r(4)}-${r(4)}`;
 }
 
+/**
+ * Payment config as devices / the browser may see it: the Paytm merchant key is
+ * replaced by `paytmMerchantKeySet`. The key itself is only read server-side
+ * (payments/paytm).
+ */
+function publicPaymentConfig(pc) {
+  if (!pc || typeof pc !== "object") return pc;
+  const upi = pc.upi || {};
+  const { paytmMerchantKey, ...rest } = upi;
+  return { ...pc, upi: { ...rest, paytmMerchantKeySet: !!paytmMerchantKey } };
+}
+
+/**
+ * Merge an incoming payment config with the saved one. A blank Paytm key keeps
+ * the saved key (the browser never has it). Throws 400 on an obviously wrong MID.
+ */
+function mergePaymentConfig(saved = {}, incoming = {}) {
+  const next = { ...incoming, upi: { ...(incoming.upi || {}) } };
+  delete next.upi.paytmMerchantKeySet;
+  const mid = String(next.upi.paytmMerchantId || "").trim();
+  if (next.upi.mode === "paytm_dynamic") {
+    if (!/^[A-Za-z0-9]{8,40}$/.test(mid)) {
+      const err = new Error("Paytm Merchant ID looks wrong. It is a code like AbCdEf12345678901234 from Paytm for Business → Developer Settings, not an email or phone.");
+      err.statusCode = 400;
+      throw err;
+    }
+    next.upi.paytmMerchantId = mid;
+    if (!String(next.upi.paytmMerchantKey || "").trim()) {
+      const savedKey = saved?.upi?.paytmMerchantKey;
+      if (savedKey && saved?.upi?.paytmMerchantId === mid) next.upi.paytmMerchantKey = savedKey;
+      else {
+        const err = new Error("Enter the Paytm Merchant Key.");
+        err.statusCode = 400;
+        throw err;
+      }
+    } else {
+      next.upi.paytmMerchantKey = String(next.upi.paytmMerchantKey).trim();
+    }
+  }
+  return next;
+}
+
 async function fetchOutlets() {
   const data = getOwnerSetupData();
   const bp   = data.businessProfile || {};
@@ -38,6 +80,7 @@ async function fetchOutlets() {
 
     return {
       ...o,
+      paymentConfig:  publicPaymentConfig(o.paymentConfig),   // never send gateway secrets to devices
       phone:          o.phone         || bp.phone         || "",
       addressLine1:   o.addressLine1  || bp.addressLine1  || "",
       addressLine2:   o.addressLine2  || bp.addressLine2  || "",
@@ -126,6 +169,17 @@ async function updateOutletSettings(id, payload) {
       if (outlet.id !== id) return outlet;
       oldName = outlet.name;
       updatedOutlet = { ...outlet, ...payload };
+      // Devices only ever see a masked payment config — keep the saved Paytm key
+      // when a save comes back without one.
+      if (payload.paymentConfig && typeof payload.paymentConfig === "object") {
+        const upi = { ...(payload.paymentConfig.upi || {}) };
+        delete upi.paytmMerchantKeySet;
+        if (!upi.paytmMerchantKey && outlet.paymentConfig?.upi?.paytmMerchantKey &&
+            (upi.paytmMerchantId || "") === (outlet.paymentConfig.upi.paytmMerchantId || "")) {
+          upi.paytmMerchantKey = outlet.paymentConfig.upi.paytmMerchantKey;
+        }
+        updatedOutlet.paymentConfig = { ...payload.paymentConfig, upi };
+      }
       return updatedOutlet;
     });
 
@@ -240,6 +294,8 @@ async function regenerateOutletSyncCode(id) {
 }
 
 module.exports = {
+  publicPaymentConfig,
+  mergePaymentConfig,
   fetchOutlets,
   createOutlet,
   updateOutletSettings,

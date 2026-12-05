@@ -62,12 +62,20 @@ outletsRouter.patch(
   "/:id/payment-config",
   requireAuth, requirePermission("outlets.manage"),
   asyncHandler(async (req, res) => {
-    const { updateOutletSettings } = require("./outlets.service");
+    const { updateOutletSettings, mergePaymentConfig, publicPaymentConfig } = require("./outlets.service");
+    const { getOwnerSetupData } = require("../../data/owner-setup-store");
     const { paymentConfig } = req.body;
     if (!paymentConfig || typeof paymentConfig !== "object") {
       return res.status(400).json({ error: "paymentConfig object required" });
     }
-    const result = await updateOutletSettings(req.params.id, { paymentConfig });
+    const saved = (getOwnerSetupData().outlets || []).find(o => o.id === req.params.id)?.paymentConfig || {};
+    let merged;
+    try { merged = mergePaymentConfig(saved, paymentConfig); }
+    catch (err) { return res.status(err.statusCode || 400).json({ error: err.message, message: err.message }); }
+    const updated = await updateOutletSettings(req.params.id, { paymentConfig: merged });
+    const result  = updated && typeof updated === "object" && updated.paymentConfig
+      ? { ...updated, paymentConfig: publicPaymentConfig(updated.paymentConfig) }
+      : updated;
     const io       = req.app.locals.io;
     const tenantId = req.user?.tenantId || "default";
     if (io) io.to(`tenant:${tenantId}`).emit("sync:config", { type: "outlets", ts: Date.now() });
