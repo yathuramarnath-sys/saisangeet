@@ -1620,6 +1620,86 @@ function CustomersTab() {
   );
 }
 
+// ── Tips Report (card / UPI tips owed to waiters) ────────────────────────────
+function TipsReport({ dateFrom, dateTo, outletId }) {
+  const [data, setData]       = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    const p = new URLSearchParams({ dateFrom, dateTo });
+    if (outletId) p.set("outletId", outletId);
+    api.get(`/reports/tips?${p}`)
+      .then(setData)
+      .catch(() => setData(null))
+      .finally(() => setLoading(false));
+  }, [dateFrom, dateTo, outletId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const money = n => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const when  = t => t ? new Date(t).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true }) : "—";
+  const waiters  = data?.byWaiter || [];
+  const payments = data?.payments || [];
+  const headers  = ["Bill", "Date & Time", "Waiter", "Method", "Bill amount", "Tip", "Reference"];
+  const rows     = payments.map(p => [p.billNo || "—", when(p.closedAt), p.waiter, String(p.method).toUpperCase(), p.amount, p.tip, p.reference || "—"]);
+  const filename = `tips_${dateFrom}_${dateTo}`;
+
+  return (
+    <div className="rpt-body">
+      <SectionHead eyebrow="Staff" title="Waiter Tips" />
+      <p style={{ fontSize: 13, color: "#6b7280", margin: "-6px 0 16px" }}>
+        Tips customers add on card / UPI. They are not part of sales or GST — the cashier pays them to the waiter in cash at day end.
+      </p>
+
+      <div className="rpt-kpi-row" style={{ marginBottom: 20 }}>
+        <div className="metric-card"><span className="metric-label">Total Tips</span><strong>{money(data?.total)}</strong></div>
+        <div className="metric-card"><span className="metric-label">Paid to Staff</span><strong style={{ color: "#059669" }}>{money(data?.paid)}</strong></div>
+        <div className="metric-card"><span className="metric-label">Still Due</span><strong style={{ color: (data?.due || 0) > 0 ? "#dc2626" : undefined }}>{money(data?.due)}</strong></div>
+        <div className="metric-card"><span className="metric-label">Tipped Bills</span><strong>{payments.length}</strong></div>
+      </div>
+
+      {loading && <p style={{ color: "#6b7280" }}>Loading…</p>}
+      {!loading && waiters.length === 0 && (
+        <div className="rpt-empty"><span>🙏</span><p>No tips recorded for this period.</p></div>
+      )}
+      {!loading && waiters.length > 0 && (
+        <>
+          <p style={{ fontSize: 13, fontWeight: 700, color: "#374151", marginBottom: 8 }}>By waiter</p>
+          <RptTable
+            cols={["Waiter", "Bills", "Card", "UPI", "Total tips", "Paid", "Due"]}
+            rows={waiters.map(w => [w.waiter, w.bills, money(w.card), money(w.upi), money(w.tips), money(w.paid),
+              w.due > 0 ? <span style={{ color: "#dc2626", fontWeight: 700 }}>{money(w.due)}</span> : "✓"])}
+          />
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "20px 0 8px" }}>
+            <p style={{ fontSize: 13, fontWeight: 700, color: "#374151" }}>{payments.length} tipped payments</p>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="rpt-export-btn" onClick={() => downloadCSV(filename, headers, rows)}>⬇ CSV</button>
+              <button className="rpt-export-btn" onClick={() => downloadPDF(filename, "Waiter Tips", headers, rows)}>⬇ PDF</button>
+              <button className="rpt-export-btn" onClick={() => downloadExcel(filename, headers, rows)}>⬇ Excel</button>
+            </div>
+          </div>
+          <RptTable
+            cols={["Bill", "Time", "Waiter", "Method", "Bill amount", "Tip", "Reference"]}
+            rows={payments.map(p => [p.billNo || "—", when(p.closedAt), p.waiter, String(p.method).toUpperCase(), money(p.amount), money(p.tip), p.reference || "—"])}
+          />
+
+          {(data?.payouts || []).length > 0 && (
+            <>
+              <p style={{ fontSize: 13, fontWeight: 700, color: "#374151", margin: "20px 0 8px" }}>Payouts</p>
+              <RptTable
+                cols={["Time", "Waiter", "Amount", "Paid by"]}
+                rows={data.payouts.map(m => [when(m.time), m.waiter || "—", money(m.amount), m.cashier || "—"])}
+              />
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Waitlist Report ───────────────────────────────────────────────────────────
 function WaitlistReport({ dateFrom, dateTo, outletId }) {
   const [entries, setEntries] = useState([]);
@@ -1724,6 +1804,7 @@ const REPORT_SECTIONS = [
   { section: "Staff", items: [
     { key: "staff",      label: "Staff Sales"  },
     { key: "incentives", label: "Incentives"   },
+    { key: "tips",       label: "Waiter Tips"  },
   ]},
   { section: "Operations", items: [
     { key: "orders",    label: "Order History"   },
@@ -2029,6 +2110,7 @@ export function ReportsPage() {
       {active === "orders"     && <OrderHistoryTab         dateFrom={dateFrom} dateTo={dateTo} outletId={outletId} />}
       {active === "wastage"    && <WastageReport           dateFrom={dateFrom} dateTo={dateTo} outletId={outletId} />}
       {active === "voids"      && <VoidsReprintsReport    dateFrom={dateFrom} dateTo={dateTo} outletId={outletId} />}
+      {active === "tips"       && <TipsReport             dateFrom={dateFrom} dateTo={dateTo} outletId={outletId} />}
       {active === "waitlist"   && <WaitlistReport         dateFrom={dateFrom} dateTo={dateTo} outletId={outletId} />}
       {active === "customers"  && <CustomersTab />}
       {active === "email"      && (

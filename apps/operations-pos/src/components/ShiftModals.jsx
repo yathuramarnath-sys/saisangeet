@@ -3,7 +3,7 @@ import { lsGet, lsSet } from "../lib/ls";
 import { getBillPrinter } from "../lib/kotPrint";
 import { getCreditCollectionsForShift } from "./CreditSettlePanel";
 
-const CASH_OUT_REASONS = ["Petty expense","Vendor payment","Courier payout","Staff advance","Utility bill","Other"];
+const CASH_OUT_REASONS = ["Petty expense","Vendor payment","Courier payout","Tip payout","Staff advance","Utility bill","Other"];
 const CASH_IN_REASONS  = ["Change refill","Float top-up","Manager deposit","Other"];
 
 /** Read manager PIN from POS security settings. Falls back to "1234" only if never configured. */

@@ -48,6 +48,18 @@ reportsRouter.get(
   asyncHandler(listKotHistoryHandler)
 );
 
+// GET /reports/tips?dateFrom&dateTo&outletId — waiter tips (card / UPI) and payouts
+reportsRouter.get(
+  "/tips",
+  requireAuth,
+  requirePermission("reports.view"),
+  asyncHandler(async (req, res) => {
+    const { fetchTipsReport } = require("./reports.service");
+    const { dateFrom, dateTo, outletId } = req.query;
+    res.json(await fetchTipsReport(req.user.tenantId, { dateFrom, dateTo, outletId }));
+  })
+);
+
 module.exports = {
   reportsRouter
 };

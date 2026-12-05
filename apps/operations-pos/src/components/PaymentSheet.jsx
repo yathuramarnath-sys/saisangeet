@@ -13,6 +13,18 @@ const METHODS = [
 // instead of letting them pick a counter payment method that would miscount it.
 const ONLINE_METHOD = { id: "online", label: "Online (Swiggy/Zomato)", icon: "🛵" };
 
+// Waiter names used for tips on this terminal — offered as suggestions next time
+const TIP_WAITERS_KEY = "pos_tip_waiters";
+function knownTipWaiters() {
+  try { return JSON.parse(localStorage.getItem(TIP_WAITERS_KEY) || "[]"); } catch { return []; }
+}
+function rememberTipWaiter(name) {
+  const n = String(name || "").trim();
+  if (!n) return;
+  const list = [n, ...knownTipWaiters().filter(w => w.toLowerCase() !== n.toLowerCase())].slice(0, 30);
+  try { localStorage.setItem(TIP_WAITERS_KEY, JSON.stringify(list)); } catch {}
+}
+
 const BLANK_CREDIT = { name: "", gstin: "", address: "", phone: "", poNumber: "" };
 
 export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR, gstTreatment = "exclusive", defaultTaxRate = 0, outletId }) {
@@ -28,6 +40,10 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
   // UPI/Card pre-fill with the exact amount due since there's no denomination picking.
   const [currentAmount, setCurrentAmount] = useState("");
   const [currentRef,   setCurrentRef]   = useState("");
+  // Tip on card / UPI — paid on top of the bill, owed to the waiter (never part of sales)
+  const defaultWaiter = order.assignedWaiter || order.captainName || "";
+  const [currentTip,   setCurrentTip]   = useState("");
+  const [tipWaiter,    setTipWaiter]    = useState(defaultWaiter);
   const [loading,      setLoading]      = useState(false);
   const [customerList,   setCustomerList]   = useState([]);
   const [custSearch,     setCustSearch]     = useState("");
@@ -127,9 +143,14 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
     // the full remaining amount as "online", never a manually-picked counter method.
     const effectiveAmount = isOnlineOrder ? remaining : (amountNum > 0 ? Math.min(amountNum, remaining) : remaining);
     if (effectiveAmount <= 0) return;
+    const tipNum = (currentMethod === "card" || currentMethod === "upi") ? Math.max(0, Math.round((Number(currentTip) || 0) * 100) / 100) : 0;
     const payment = isOnlineOrder
       ? { method: "online", amount: effectiveAmount, reference: order.onlineOrderId || undefined }
-      : { method: currentMethod, amount: effectiveAmount, reference: currentRef.trim() || undefined };
+      : {
+          method: currentMethod, amount: effectiveAmount, reference: currentRef.trim() || undefined,
+          ...(tipNum > 0 ? { tip: tipNum, tipWaiter: tipWaiter.trim() || "Unassigned" } : {}),
+        };
+    if (tipNum > 0) rememberTipWaiter(tipWaiter);
     const nextPayments = [...localPayments, payment];
     setLocalPayments(nextPayments);
     const newRemaining = Math.max(remaining - effectiveAmount, 0);
@@ -139,6 +160,7 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
     } else {
       setCurrentAmount(String(newRemaining));
       setCurrentRef("");
+      setCurrentTip("");
     }
   }
 
@@ -171,7 +193,7 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
             <p className="pay2-section-label">Previously Paid</p>
             {(order.payments || []).map((p, i) => (
               <div key={i} className="pay2-paid-chip">
-                <span>✓ {methodLabel[p.method] || p.method}{p.reference ? ` · ${p.reference}` : ""}</span>
+                <span>✓ {methodLabel[p.method] || p.method}{p.reference ? ` · ${p.reference}` : ""}{p.tip ? ` · +₹${p.tip} tip` : ""}</span>
                 <span>₹{p.amount}</span>
               </div>
             ))}
@@ -192,7 +214,7 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
             {METHODS.map(m => (
               <button key={m.id} type="button"
                 className={`pay2-method-tab${currentMethod === m.id ? " active" : ""}`}
-                onClick={() => { setCurrentMethod(m.id); setCurrentRef(""); setCurrentAmount(m.id === "cash" ? "" : String(remaining > 0 ? remaining : fin.total)); }}>
+                onClick={() => { setCurrentMethod(m.id); setCurrentRef(""); setCurrentTip(""); setCurrentAmount(m.id === "cash" ? "" : String(remaining > 0 ? remaining : fin.total)); }}>
                 {m.label}
               </button>
             ))}
@@ -317,6 +339,38 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
             <input type="text" className="pay2-ref-field"
               placeholder={currentMethod === "upi" ? "UPI Transaction ID (optional)" : "Card Last 4 / Reference (optional)"}
               value={currentRef} onChange={e => setCurrentRef(e.target.value)} />
+
+            {/* Tip — the customer adds it on the card machine / UPI; goes to the waiter */}
+            <div className="pay2-tip">
+              <div className="pay2-tip-head">
+                <span>Tip <small>(optional · not part of the bill)</small></span>
+                {Number(currentTip) > 0 && <strong>+₹{Number(currentTip).toLocaleString("en-IN")}</strong>}
+              </div>
+              <div className="pay2-tip-chips">
+                <button type="button" className={`pay2-tip-chip${!Number(currentTip) ? " active" : ""}`}
+                  onClick={() => setCurrentTip("")}>No tip</button>
+                {[5, 10].map(pct => {
+                  const v = Math.round((amountNum || remaining) * pct / 100);
+                  return (
+                    <button key={pct} type="button"
+                      className={`pay2-tip-chip${Number(currentTip) === v && v > 0 ? " active" : ""}`}
+                      onClick={() => setCurrentTip(String(v))}>{pct}% · ₹{v}</button>
+                  );
+                })}
+                <input type="number" min="0" className="pay2-tip-input" placeholder="₹ Other"
+                  value={currentTip} onChange={e => setCurrentTip(e.target.value)} />
+              </div>
+              {Number(currentTip) > 0 && (
+                <label className="pay2-tip-waiter">
+                  <span>Tip for</span>
+                  <input type="text" list="pay2-tip-waiters" placeholder="Waiter name"
+                    value={tipWaiter} onChange={e => setTipWaiter(e.target.value)} />
+                  <datalist id="pay2-tip-waiters">
+                    {[...new Set([defaultWaiter, ...knownTipWaiters()].filter(Boolean))].map(w => <option key={w} value={w} />)}
+                  </datalist>
+                </label>
+              )}
+            </div>
           </div>
         )}
 
@@ -326,7 +380,7 @@ export function PaymentSheet({ order, tableLabel, onClose, onSettle, onPhonePeQR
             <p className="pay2-section-label">Payments Added</p>
             {localPayments.map((p, i) => (
               <div key={i} className="pay2-paid-chip">
-                <span>✓ {methodLabel[p.method]}{p.reference ? ` · ${p.reference}` : ""}</span>
+                <span>✓ {methodLabel[p.method]}{p.reference ? ` · ${p.reference}` : ""}{p.tip ? ` · +₹${p.tip} tip (${p.tipWaiter})` : ""}</span>
                 <span>₹{p.amount}</span>
               </div>
             ))}
