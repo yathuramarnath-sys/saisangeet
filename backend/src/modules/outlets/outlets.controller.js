@@ -28,7 +28,8 @@ async function createOutletHandler(req, res) {
 async function updateOutletSettingsHandler(req, res) {
   const result = await updateOutletSettings(req.params.id, req.body);
   pushSync(req);
-  res.json(result);
+  const { publicPaymentConfig } = require("./outlets.service");
+  res.json(result?.paymentConfig ? { ...result, paymentConfig: publicPaymentConfig(result.paymentConfig) } : result);
 }
 
 // Tables-only update — accepts { tables: [...] } from POS cashier
