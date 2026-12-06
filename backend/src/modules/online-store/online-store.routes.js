@@ -205,10 +205,11 @@ async function buildOverview(tenantId) {
 
 onlineStoreRouter.get("/", requireAuth, asyncHandler(async (req, res) => {
   const overview = await buildOverview(req.user.tenantId);
-  // Store is on but <slug>.dinexpos.in was never set up (e.g. switched on before the
-  // Vercel/Cloudflare tokens existed) → set it up now. Idempotent.
+  // <slug>.dinexpos.in not set up yet → set it up as soon as the owner opens this page,
+  // not only at "Go live", so "View store" works for a preview (customers see "not taking
+  // orders" until the store is live) and DNS is ready by launch day. Idempotent.
   const link = overview.platoLink;
-  if (overview.settings.enabled && link?.configured && !link.onProject && overview.slug) {
+  if (link?.configured && !link.onProject && overview.slug) {
     try {
       const r = await domains.activatePlatoSubdomain(overview.slug);
       overview.platoLink = { ...link, ...r, onProject: true };

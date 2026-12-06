@@ -15680,3 +15680,4 @@ button.inv-toggle:focus-visible {
 .os-setup .os-progress { margin: 0; }
 .os-tabs { overflow-y: hidden; scrollbar-width: none; } .os-tabs::-webkit-scrollbar { display: none; }
 .os-branches > .os-card-head { padding: 14px 16px 8px; border-bottom: 1px solid #eef0ed; }
+.os-hero-linkrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .os-muted-sm { font-size: 12px; color: var(--muted); }

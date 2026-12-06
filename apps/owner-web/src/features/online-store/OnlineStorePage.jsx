@@ -776,9 +776,15 @@ function StoreHero({ overview, draft, saving, onToggleStore, onDescription, onIm
             {live && <span className={`os-pill ${open ? "ok" : "warn"}`}>{open ? "Taking orders" : "Closed now"}</span>}
           </div>
           {overview.storeUrl && (
-            <a className="os-hero2-link" href={overview.storeUrl} target="_blank" rel="noreferrer">
-              {overview.storeUrl.replace(/^https:\/\//, "")} ↗
-            </a>
+            <div className="os-hero-linkrow">
+              <a className="os-hero2-link" href={overview.storeUrl} target="_blank" rel="noreferrer">
+                {overview.storeUrl.replace(/^https:\/\//, "")} ↗
+              </a>
+              {overview.platoLink && overview.platoLink.configured !== false && !overview.platoLink.active && !overview.customDomain?.status?.includes("active") && (
+                <span className="os-pill warn">⏳ Link getting ready — a few minutes</span>
+              )}
+              {overview.platoLink?.active && !live && <span className="os-muted-sm">Preview only — customers can order after you go live</span>}
+            </div>
           )}
           {editAbout ? (
             <textarea className="os-about-edit" rows={2} maxLength={300} autoFocus
