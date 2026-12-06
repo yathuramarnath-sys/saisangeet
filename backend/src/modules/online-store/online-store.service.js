@@ -103,13 +103,34 @@ function activeOutlets(data) {
 }
 
 /** Full settings for the owner dashboard (every active outlet gets an entry). */
+/**
+ * A branch without a saved link defaults to its city. Two branches in the same
+ * city would then share "/dharmapuri" and every save would fail. Saved links win;
+ * a clashing default becomes the branch name, then name-city, then <link>-2…
+ */
+function dedupeDefaultSlugs(outlets, list, saved) {
+  const used = new Set();
+  const savedFirst = [...list].sort((a, b) => Number(!saved[a.id]?.slug) - Number(!saved[b.id]?.slug));
+  for (const o of savedFirst) {
+    const s = outlets[o.id];
+    if (!used.has(s.slug)) { used.add(s.slug); continue; }
+    if (saved[o.id]?.slug) continue;   // two saved links clash: leave it, save() explains
+    const name = slugify(o.name), city = slugify(o.city || "");
+    const tries = [name, name && city && !name.includes(city) ? `${name}-${city}` : ""].filter(Boolean);
+    let pick = tries.find(t => !used.has(t));
+    for (let n = 2; !pick; n++) if (!used.has(`${s.slug}-${n}`)) pick = `${s.slug}-${n}`;
+    s.slug = pick;
+    used.add(pick);
+  }
+}
+
 function getStoreSettings() {
   const data  = getOwnerSetupData();
   const store = data.onlineStore || {};
+  const list = activeOutlets(data);
   const outlets = {};
-  for (const o of activeOutlets(data)) {
-    outlets[o.id] = normalizeOutletSettings(store.outlets?.[o.id], o);
-  }
+  for (const o of list) outlets[o.id] = normalizeOutletSettings(store.outlets?.[o.id], o);
+  dedupeDefaultSlugs(outlets, list, store.outlets || {});
   return {
     enabled:  !!store.enabled,
     whatsapp: { mode: store.whatsapp?.mode === "own" ? "own" : "plato" },
@@ -154,7 +175,8 @@ function saveStoreSettings(payload = {}) {
   for (const [id, s] of Object.entries(outlets)) {
     if (!s.slug) throw new Error(`Branch link for "${outletsById[id].name}" cannot be empty.`);
     if (seen.has(s.slug)) {
-      throw new Error(`"${s.slug}" is used by two branches — each branch needs its own link.`);
+      const other = outletsById[seen.get(s.slug)]?.name || "another branch";
+      throw new Error(`"${s.slug}" is used by both "${other}" and "${outletsById[id].name}". Open Branches → Manage and give one of them a different link (e.g. "${s.slug}-2").`);
     }
     seen.set(s.slug, id);
   }
@@ -331,4 +353,5 @@ module.exports = {
   getPublicStore,
   isOpenAt,
   normalizeOutletSettings,
+  dedupeDefaultSlugs,
 };

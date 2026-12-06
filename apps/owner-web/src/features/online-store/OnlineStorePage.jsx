@@ -398,32 +398,37 @@ function ShopLocation({ location, onChange }) {
 
 // ─── Get your store live: auto-ticking checklist ─────────────────────────────
 
-function SetupChecklist({ steps }) {
+const STEP_ACTION = {
+  branch: "Choose branch", menu: "Open menu", details: "Add details",
+  look: "Add logo", link: "Check link", on: "Go live",
+};
+
+function SetupSteps({ steps, onGo }) {
   if (!steps?.length) return null;
   const done = steps.filter(x => x.done).length;
   if (done === steps.length) return null;   // all set — get out of the way
-  const go = (target) => {
-    if (target === "menu") { window.location.assign("/menu"); return; }
-    window.dispatchEvent(new CustomEvent("os-goto", { detail: target }));
-    setTimeout(() => document.getElementById(`os-${target}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-  };
+  const next = steps.find(x => !x.done);
   return (
-    <section className="os-card os-checklist">
-      <div className="os-checklist-head">
-        <h3>🚀 Get your store live</h3>
-        <span>{done} of {steps.length} done</span>
+    <section className="os-card os-setup">
+      <div className="os-steps-head">
+        <div>
+          <h3>Finish setting up your store</h3>
+          <p>Next: <strong>{next.title}</strong></p>
+        </div>
+        <div className="os-steps-count"><b>{done}</b>/{steps.length}</div>
       </div>
       <div className="os-progress"><span style={{ width: `${(done / steps.length) * 100}%` }} /></div>
-      <ol>
-        {steps.map(step => (
-          <li key={step.id} className={step.done ? "done" : ""}>
-            <span className="os-check">{step.done ? "✓" : ""}</span>
-            <div>
+      <ol className="os-steps-list">
+        {steps.map((step, i) => (
+          <li key={step.id} className={step.done ? "done" : step === next ? "next" : ""}>
+            <span className="os-step-dot">{step.done ? "✓" : i + 1}</span>
+            <div className="os-step-text">
               <strong>{step.title}</strong>
               <small>{step.hint}</small>
             </div>
             {!step.done && (
-              <button type="button" className="os-link-btn" onClick={() => go(step.target)}>Fix →</button>
+              <button type="button" className={step === next ? "primary-btn os-step-btn" : "ghost-btn os-step-btn"}
+                onClick={() => onGo(step.target, step.id)}>{STEP_ACTION[step.id] || "Fix"}</button>
             )}
           </li>
         ))}
@@ -551,108 +556,177 @@ function OrderAlerts({ alerts = { phones: [], remindMins: 5 }, onChange }) {
 
 // ─── Branch settings ──────────────────────────────────────────────────────────
 
-function BranchCard({ outlet, s, url, paymentsReady, onChange }) {
+function Section({ id, title, hint, children }) {
+  return (
+    <section className="os-sec" id={id}>
+      <div className="os-sec-head"><h4>{title}</h4>{hint && <p>{hint}</p>}</div>
+      {children}
+    </section>
+  );
+}
+
+function BranchEditor({ outlet, s, url, clash, paymentsReady, onChange }) {
   const set   = (patch) => onChange({ ...s, ...patch });
   const setIn = (key, patch) => onChange({ ...s, [key]: { ...s[key], ...patch } });
 
   return (
-    <section className="os-branch-panel">
+    <div className="os-editor">
       {!s.enabled && (
-        <p className="os-hint">This branch is hidden from customers. You can set everything up now and switch it on when ready.</p>
+        <p className="os-note">This branch is <strong>hidden from customers</strong>. Set it up, then switch it on at the top.</p>
       )}
-      {(
-        <>
-          <div className="os-branch-link">
-            <label className="os-field">
-              <span>Branch link</span>
-              <div className="os-input-wrap">
-                <em>/</em>
-                <input value={s.slug} onChange={e => set({ slug: e.target.value })} />
-              </div>
-            </label>
-            <CopyLink url={url} />
-            <QrDownload url={url} fileName={s.slug} />
-          </div>
 
-          <Toggle
-            checked={s.paused}
-            onChange={v => set({ paused: v })}
-            label="Pause orders"
-            hint="Kitchen busy? Customers see “Not taking orders right now”."
-          />
-
-          <div className="os-grid">
-            <label className="os-field">
-              <span>Opens at (every day)</span>
-              <input type="time" value={s.hours.open} onChange={e => setIn("hours", { open: e.target.value })} />
-            </label>
-            <label className="os-field">
-              <span>Closes at (every day)</span>
-              <input type="time" value={s.hours.close} onChange={e => setIn("hours", { close: e.target.value })} />
-            </label>
-            <NumberField label="Minimum order" prefix="₹" value={s.minOrder} onChange={v => set({ minOrder: v })} />
-            <label className="os-field">
-              <span>Phone shown to customers</span>
-              <input value={s.phone} onChange={e => set({ phone: e.target.value })} placeholder="+91 …" />
-            </label>
-          </div>
-          <DayHours s={s} onChange={days => set({ days })} />
+      <Section id="bx-link" title="Branch link & QR" hint="Print this QR on tables and bills — it opens this branch's menu.">
+        <div className="os-branch-link">
           <label className="os-field">
-            <span>Shop address (typed)</span>
-            <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Door no, street, area, landmark" />
+            <span>Branch link</span>
+            <div className={`os-input-wrap${clash ? " os-input-err" : ""}`}>
+              <em>/</em>
+              <input value={s.slug} onChange={e => set({ slug: toSlug(e.target.value) })} />
+            </div>
+            {clash && <small className="os-err-text">Also used by “{clash}”. Each branch needs its own link.</small>}
           </label>
-          <ShopLocation location={s.location} onChange={location => set({ location })} />
-          <small className="os-hint">Category timings (Breakfast, Lunch…) come from Menu &amp; Categories.</small>
+          <CopyLink url={url} />
+          <QrDownload url={url} fileName={s.slug} />
+        </div>
+      </Section>
 
-          <div className="os-modes">
-            <div className="os-mode">
-              <Toggle checked={s.pickup.enabled} onChange={v => setIn("pickup", { enabled: v })} label="🛍️ Pickup" />
-              {s.pickup.enabled && (
-                <NumberField label="Ready in" suffix="min" value={s.pickup.prepMins}
-                  onChange={v => setIn("pickup", { prepMins: v })} />
-              )}
-            </div>
-            <div className="os-mode">
-              <Toggle checked={s.delivery.enabled} onChange={v => setIn("delivery", { enabled: v })} label="🛵 Delivery" />
-              {s.delivery.enabled && (
-                <div className="os-grid">
-                  <NumberField label="Delivery charge" prefix="₹" value={s.delivery.charge}
-                    onChange={v => setIn("delivery", { charge: v })} />
-                  <NumberField label="Free delivery above" prefix="₹" value={s.delivery.freeAbove}
-                    onChange={v => setIn("delivery", { freeAbove: v })} />
-                  <NumberField label="Delivery radius" suffix="km" value={s.delivery.radiusKm}
-                    onChange={v => setIn("delivery", { radiusKm: v })} />
-                  <NumberField label="Delivery time" suffix="min" value={s.delivery.etaMins}
-                    onChange={v => setIn("delivery", { etaMins: v })} />
-                </div>
-              )}
-            </div>
+      <Section id="bx-status" title="Taking orders">
+        <Toggle checked={s.paused} onChange={v => set({ paused: v })} label="Pause orders"
+          hint="Kitchen busy? Customers see “Not taking orders right now”." />
+      </Section>
+
+      <Section id="bx-hours" title="Opening hours" hint="Category timings (Breakfast, Lunch…) come from Menu & Categories.">
+        <div className="os-grid">
+          <label className="os-field">
+            <span>Opens at</span>
+            <input type="time" value={s.hours.open} onChange={e => setIn("hours", { open: e.target.value })} />
+          </label>
+          <label className="os-field">
+            <span>Closes at</span>
+            <input type="time" value={s.hours.close} onChange={e => setIn("hours", { close: e.target.value })} />
+          </label>
+        </div>
+        <DayHours s={s} onChange={days => set({ days })} />
+      </Section>
+
+      <Section id="bx-place" title="Address, phone & map" hint="Customers see this. The map pin gives directions and measures delivery distance.">
+        <div className="os-grid">
+          <label className="os-field">
+            <span>Phone shown to customers</span>
+            <input value={s.phone} onChange={e => set({ phone: e.target.value })} placeholder="+91 …" inputMode="tel" />
+          </label>
+          <NumberField label="Minimum order" prefix="₹" value={s.minOrder} onChange={v => set({ minOrder: v })} />
+        </div>
+        <label className="os-field">
+          <span>Shop address</span>
+          <input value={s.address} onChange={e => set({ address: e.target.value })} placeholder="Door no, street, area, landmark" />
+        </label>
+        <ShopLocation location={s.location} onChange={location => set({ location })} />
+      </Section>
+
+      <Section id="bx-modes" title="Pickup & delivery">
+        <div className="os-modes">
+          <div className="os-mode">
+            <Toggle checked={s.pickup.enabled} onChange={v => setIn("pickup", { enabled: v })} label="🛍️ Pickup" />
+            {s.pickup.enabled && (
+              <NumberField label="Ready in" suffix="min" value={s.pickup.prepMins}
+                onChange={v => setIn("pickup", { prepMins: v })} />
+            )}
           </div>
-          {!s.pickup.enabled && !s.delivery.enabled && (
-            <p className="os-warn">Turn on Pickup or Delivery — otherwise this branch won't show in the store.</p>
-          )}
-
-          <div className="os-grid">
-            <Toggle checked={s.payment.online} onChange={v => setIn("payment", { online: v })}
-              label="Online payment" hint={paymentsReady
-                ? "UPI, cards, net banking — money settles to your bank (T+2)"
-                : "Shown to customers once your bank account is connected"} />
-            <Toggle checked={s.payment.cash} onChange={v => setIn("payment", { cash: v })}
-              label="Cash / pay at counter" hint="Pay on pickup or on delivery" />
-            <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
-              label="Auto-accept orders" hint="KOT goes to kitchen without tapping Accept" />
+          <div className="os-mode">
+            <Toggle checked={s.delivery.enabled} onChange={v => setIn("delivery", { enabled: v })} label="🛵 Delivery" />
+            {s.delivery.enabled && (
+              <div className="os-grid">
+                <NumberField label="Delivery charge" prefix="₹" value={s.delivery.charge}
+                  onChange={v => setIn("delivery", { charge: v })} />
+                <NumberField label="Free above" prefix="₹" value={s.delivery.freeAbove}
+                  onChange={v => setIn("delivery", { freeAbove: v })} />
+                <NumberField label="Radius" suffix="km" value={s.delivery.radiusKm}
+                  onChange={v => setIn("delivery", { radiusKm: v })} />
+                <NumberField label="Delivery time" suffix="min" value={s.delivery.etaMins}
+                  onChange={v => setIn("delivery", { etaMins: v })} />
+              </div>
+            )}
           </div>
+        </div>
+        {!s.pickup.enabled && !s.delivery.enabled && (
+          <p className="os-warn">Turn on Pickup or Delivery — otherwise this branch won't show in the store.</p>
+        )}
+      </Section>
 
-          <OrderAlerts alerts={s.alerts} onChange={alerts => set({ alerts })} />
-        </>
-      )}
-    </section>
+      <Section id="bx-pay" title="Payment & orders">
+        <div className="os-stack">
+          <Toggle checked={s.payment.online} onChange={v => setIn("payment", { online: v })}
+            label="Online payment" hint={paymentsReady
+              ? "UPI, cards, net banking — money settles to your bank"
+              : "Shown to customers once your bank account is connected (Payments tab)"} />
+          <Toggle checked={s.payment.cash} onChange={v => setIn("payment", { cash: v })}
+            label="Cash / pay at counter" hint="Pay on pickup or on delivery" />
+          <Toggle checked={s.autoAccept} onChange={v => set({ autoAccept: v })}
+            label="Auto-accept orders" hint="KOT goes to the kitchen without tapping Accept" />
+        </div>
+      </Section>
+
+      <Section id="bx-alerts" title="New-order alerts on WhatsApp">
+        <OrderAlerts alerts={s.alerts} onChange={alerts => set({ alerts })} />
+      </Section>
+    </div>
+  );
+}
+
+/** Right-side panel: one branch at a time, its own Save, page stays where it is. */
+function BranchDrawer({ outlet, s, status, url, clash, paymentsReady, dirty, saving, onChange, onSave, onClose, focus }) {
+  const bodyRef = useRef(null);
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
+  }, [onClose]);
+  useEffect(() => {
+    if (focus) setTimeout(() => bodyRef.current?.querySelector(`#${focus}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }, [focus]);
+
+  return (
+    <div className="os-drawer-wrap" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <aside className="os-drawer" role="dialog" aria-modal="true" aria-label={outlet.name}>
+        <header className="os-drawer-head">
+          <div className="os-drawer-title">
+            <h3>{outlet.name}</h3>
+            <small>{outlet.city}{url ? ` · ${url.replace(/^https:\/\//, "")}` : ""}</small>
+          </div>
+          <div className="os-drawer-on">
+            {(() => {
+              const pending = s.enabled && status?.reason === "Off";   // switched on, not saved yet
+              const [tone, text] = !s.enabled ? ["off", "Hidden"] : s.paused ? ["warn", "Paused"]
+                : pending ? ["ok", "On · save to apply"] : status?.open ? ["ok", "Open now"] : ["warn", "Closed now"];
+              return <span className={`os-pill ${tone}`}>{text}</span>;
+            })()}
+            <Toggle checked={s.enabled} onChange={v => onChange({ ...s, enabled: v })} label="" />
+          </div>
+          <button type="button" className="os-x" onClick={onClose} aria-label="Close">×</button>
+        </header>
+        <nav className="os-drawer-nav">
+          {[["bx-link", "Link & QR"], ["bx-hours", "Hours"], ["bx-place", "Address & map"], ["bx-modes", "Pickup & delivery"], ["bx-pay", "Payment"], ["bx-alerts", "Alerts"]].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => bodyRef.current?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{label}</button>
+          ))}
+        </nav>
+        <div className="os-drawer-body" ref={bodyRef}>
+          <BranchEditor outlet={outlet} s={s} url={url} clash={clash} paymentsReady={paymentsReady} onChange={onChange} />
+        </div>
+        <footer className="os-drawer-foot">
+          <span className="os-drawer-msg">{clash ? <span className="os-err-text">Fix the branch link first</span> : dirty ? "Unsaved changes" : "All changes saved"}</span>
+          <button type="button" className="ghost-btn" onClick={onClose}>Close</button>
+          <button type="button" className="primary-btn" disabled={!dirty || saving || !!clash} onClick={onSave}>{saving ? "Saving…" : "Save"}</button>
+        </footer>
+      </aside>
+    </div>
   );
 }
 
 // ─── Shop header (banner, logo, name, status) ────────────────────────────────
 
-function StoreHero({ overview, draft, saving, onToggleStore, onDescription, onImage, setError }) {
+function StoreHero({ overview, draft, saving, onToggleStore, onDescription, onImage, onOpenBranch, setError }) {
   const [busy, setBusy]       = useState("");
   const [editAbout, setEdit]  = useState(false);
   const slug  = overview.slug;
@@ -716,10 +790,18 @@ function StoreHero({ overview, draft, saving, onToggleStore, onDescription, onIm
               {draft.brand?.description || "Add a line about your restaurant (shown on your store page) ✎"}
             </p>
           )}
-          <div className="os-contact">
-            {overview.profile?.address && <span>📍 {overview.profile.address}</span>}
-            {overview.profile?.phone && <span>📞 {overview.profile.phone}</span>}
-            {overview.profile?.email && <span>✉️ {overview.profile.email}</span>}
+          <div className="os-hero-branches">
+            {overview.outlets.length === 0 && <span className="os-muted">No outlets yet — add one in Outlets.</span>}
+            {overview.outlets.map(o => {
+              const b = draft.outlets[o.id];
+              const st = overview.branchStatus?.[o.id];
+              return (
+                <button key={o.id} type="button" className="os-bchip" onClick={() => onOpenBranch(o.id)} title="Manage this branch">
+                  <i className={!b?.enabled ? "off" : st?.open ? "ok" : "warn"} />
+                  <span>{o.name}{o.city ? <small> · {o.city}</small> : null}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -828,15 +910,17 @@ function PaymentsCard({ payments }) {
 
 // ─── Branch list row (summary, opens the full editor) ────────────────────────
 
-function BranchRow({ outlet, s, status, url, open, onOpen, onToggle }) {
+function BranchRow({ outlet, s, status, url, clash, onOpen, onToggle }) {
   const modes = [s.pickup.enabled && "Pickup", s.delivery.enabled && "Delivery"].filter(Boolean).join(" · ") || "No pickup / delivery";
   const today = status?.today;
   return (
-    <div className={`os-brow${open ? " open" : ""}`}>
+    <div className={`os-brow${clash ? " clash" : ""}`}>
       <div className="os-brow-main" onClick={onOpen}>
         <div>
           <strong>{outlet.name}</strong>
           <small>{outlet.city}{url ? ` · ${url.replace(/^https:\/\//, "")}` : ""}</small>
+          {clash && <small className="os-err-text">Same link as “{clash}” — open and change it</small>}
+          {!clash && s.enabled && !(s.address && s.phone && s.location) && <small className="os-warn-text">Add address, phone and map pin</small>}
         </div>
         <div className="os-brow-meta">
           <span className={`os-pill ${!s.enabled ? "off" : status?.open ? "ok" : "warn"}`}>
@@ -847,7 +931,7 @@ function BranchRow({ outlet, s, status, url, open, onOpen, onToggle }) {
       </div>
       <div className="os-brow-actions">
         <Toggle checked={s.enabled} onChange={onToggle} label="" />
-        <button type="button" className="ghost-btn" onClick={onOpen}>{open ? "Close" : "Manage"}</button>
+        <button type="button" className="ghost-btn" onClick={onOpen}>Manage</button>
       </div>
     </div>
   );
@@ -862,8 +946,9 @@ export function OnlineStorePage() {
   const [saving, setSaving]     = useState(false);
   const [error, setError]       = useState("");
   const [saved, setSaved]       = useState(false);
-  const [tab, setTab]           = useState("link");
-  const [openBranch, setOpenBranch] = useState(null);
+  const [tab, setTab]           = useState(null);
+  const [panel, setPanel]       = useState(null);   // { id, focus } — branch open in the side panel
+  const tabsRef = useRef(null);
 
   function applyOverview(next) {
     setOverview(next);
@@ -872,7 +957,11 @@ export function OnlineStorePage() {
 
   useEffect(() => {
     fetchOnlineStore()
-      .then(applyOverview)
+      .then(next => {
+        applyOverview(next);
+        const setupLeft = (next.checklist || []).some(x => !x.done);
+        setTab(setupLeft ? "overview" : "branches");
+      })
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
@@ -885,8 +974,10 @@ export function OnlineStorePage() {
       applyOverview(await saveOnlineStore(nextDraft));
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -896,23 +987,45 @@ export function OnlineStorePage() {
   const setOutlet = (id, s) => setDraft(d => ({ ...d, outlets: { ...d.outlets, [id]: s } }));
   const branchUrl = (id) => overview.storeUrl ? `${overview.storeUrl}/${toSlug(draft.outlets[id].slug)}` : null;
 
+  // Two branches with the same link can't be saved — show it where it is, before Save
+  const clashes = {};
+  if (draft && overview) {
+    const bySlug = {};
+    for (const o of overview.outlets) {
+      const slug = toSlug(draft.outlets[o.id]?.slug);
+      if (bySlug[slug]) { clashes[o.id] = bySlug[slug].name; clashes[bySlug[slug].id] = o.name; }
+      else bySlug[slug] = o;
+    }
+  }
+  const hasClash = Object.keys(clashes).length > 0;
+
+  function showTab(id) {
+    setTab(id);
+    requestAnimationFrame(() => {
+      const top = tabsRef.current?.getBoundingClientRect().top ?? 0;
+      if (top < 60 || top > window.innerHeight * 0.6) tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  // Setup-step buttons go straight to the thing to fix
+  function goStep(target, id) {
+    const firstLive = overview.outlets.find(o => draft.outlets[o.id]?.enabled) || overview.outlets[0];
+    if (target === "menu") { window.location.assign("/menu"); return; }
+    if (id === "details" && firstLive) { setPanel({ id: firstLive.id, focus: "bx-place" }); return; }
+    if (target === "branches") { showTab("branches"); return; }
+    if (target === "link") { showTab("link"); return; }
+    document.getElementById("os-brand")?.scrollIntoView({ behavior: "smooth", block: "start" });   // logo / go live are in the header
+  }
+
   const TABS = [
-    ["link", "Store link & QR"],
+    ["overview", "Overview"],
     ["branches", `Branches (${overview?.outlets?.length || 0})`],
+    ["link", "Store link & QR"],
     ["payments", "Payments"],
     ["whatsapp", "WhatsApp"],
   ];
 
-  // Checklist "Fix" buttons point at sections — switch to the right tab first
-  useEffect(() => {
-    const onHash = (e) => {
-      const t = e.detail;
-      if (t === "branches") setTab("branches");
-      if (t === "link") setTab("link");
-    };
-    window.addEventListener("os-goto", onHash);
-    return () => window.removeEventListener("os-goto", onHash);
-  }, []);
+  const panelOutlet = panel && overview?.outlets.find(o => o.id === panel.id);
 
   return (
     <>
@@ -923,8 +1036,9 @@ export function OnlineStorePage() {
         </div>
         {draft && (
           <div className="topbar-actions">
-            {dirty && <span className="os-unsaved">Unsaved changes</span>}
-            <button type="button" className="primary-btn" disabled={!dirty || saving} onClick={() => save()}>
+            {hasClash ? <span className="os-unsaved os-err-text">Two branches have the same link</span>
+              : dirty && <span className="os-unsaved">Unsaved changes</span>}
+            <button type="button" className="primary-btn" disabled={!dirty || saving || hasClash} onClick={() => save()}>
               {saving ? "Saving…" : saved ? "Saved ✓" : "Save changes"}
             </button>
           </div>
@@ -933,7 +1047,7 @@ export function OnlineStorePage() {
 
       <div className="os-page">
         {loading && <div className="os-loading"><span className="dash-spinner" /> Loading…</div>}
-        {error && <div className="os-error">{error}</div>}
+        {error && !panel && <div className="os-error">{error}</div>}
 
         {draft && (
           <>
@@ -943,6 +1057,7 @@ export function OnlineStorePage() {
               saving={saving}
               onToggleStore={() => save({ ...draft, enabled: !draft.enabled })}
               onDescription={description => setDraft({ ...draft, brand: { ...draft.brand, description } })}
+              onOpenBranch={id => setPanel({ id })}
               onImage={next => {
                 setOverview(next);
                 setDraft(d => ({ ...d, brand: { ...d.brand,
@@ -951,78 +1066,77 @@ export function OnlineStorePage() {
               setError={setError}
             />
 
-            <StatTiles stats={overview.stats} />
-
-            <SetupChecklist steps={overview.checklist} />
-
-            {overview.payments?.failedRefunds?.length > 0 && (
-              <section className="os-card os-refunds">
-                <div className="os-card-head">
-                  <h3>⚠️ Refunds needing attention</h3>
-                  <p>
-                    These customers paid online but their order was cancelled and Razorpay refused the refund.
-                    Plato retries automatically every 15 minutes.
-                  </p>
-                </div>
-                <table className="os-dns">
-                  <thead><tr><th>Payment</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
-                  <tbody>
-                    {overview.payments.failedRefunds.map(r => (
-                      <tr key={r.paymentId}>
-                        <td><code>{r.paymentId}</code></td>
-                        <td>+{r.customerPhone}</td>
-                        <td>₹{r.amount}</td>
-                        <td>{r.gaveUp
-                          ? "Stopped retrying — refund it from the Razorpay dashboard"
-                          : `Retrying (attempt ${r.attempts}) — ${r.error}`}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            )}
-
-            <nav className="os-tabs" role="tablist">
+            <nav className="os-tabs" role="tablist" ref={tabsRef}>
               {TABS.map(([id, label]) => (
                 <button key={id} type="button" role="tab" aria-selected={tab === id}
-                  className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>
+                  className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+                  {label}{id === "branches" && hasClash ? " ⚠️" : ""}
+                </button>
               ))}
             </nav>
+
+            {tab === "overview" && (
+              <>
+                <SetupSteps steps={overview.checklist} onGo={goStep} />
+                <StatTiles stats={overview.stats} />
+                {overview.payments?.failedRefunds?.length > 0 && (
+                  <section className="os-card os-refunds">
+                    <div className="os-card-head">
+                      <h3>⚠️ Refunds needing attention</h3>
+                      <p>
+                        These customers paid online but their order was cancelled and Razorpay refused the refund.
+                        Plato retries automatically every 15 minutes.
+                      </p>
+                    </div>
+                    <table className="os-dns">
+                      <thead><tr><th>Payment</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
+                      <tbody>
+                        {overview.payments.failedRefunds.map(r => (
+                          <tr key={r.paymentId}>
+                            <td><code>{r.paymentId}</code></td>
+                            <td>+{r.customerPhone}</td>
+                            <td>₹{r.amount}</td>
+                            <td>{r.gaveUp
+                              ? "Stopped retrying — refund it from the Razorpay dashboard"
+                              : `Retrying (attempt ${r.attempts}) — ${r.error}`}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
+                )}
+
+              </>
+            )}
+
+            {tab === "branches" && (
+              <section id="os-branches" className="os-card os-branches">
+                <div className="os-card-head">
+                  <h3>Branches</h3>
+                  <p>Switch a branch on to show it to customers. Tap <strong>Manage</strong> for its link, hours, address, pickup and delivery.</p>
+                </div>
+                {overview.outlets.length === 0 && <p className="os-muted">Add an outlet first in Outlets.</p>}
+                {overview.outlets.map(outlet => (
+                  <BranchRow
+                    key={outlet.id}
+                    outlet={outlet}
+                    s={draft.outlets[outlet.id]}
+                    status={overview.branchStatus?.[outlet.id]}
+                    url={branchUrl(outlet.id)}
+                    clash={clashes[outlet.id]}
+                    onOpen={() => setPanel({ id: outlet.id, focus: clashes[outlet.id] ? "bx-link" : null })}
+                    onToggle={v => setOutlet(outlet.id, { ...draft.outlets[outlet.id], enabled: v })}
+                  />
+                ))}
+                {dirty && !hasClash && <p className="os-hint">Remember to press <strong>Save changes</strong> at the top.</p>}
+              </section>
+            )}
 
             {tab === "link" && (
               <>
                 <StoreLinkCard overview={overview} onOverview={applyOverview} setError={setError} />
                 <DomainCard overview={overview} onOverview={applyOverview} setError={setError} />
               </>
-            )}
-
-            {tab === "branches" && (
-              <section id="os-branches" className="os-card os-branches">
-                {overview.outlets.length === 0 && <p className="os-muted">Add an outlet first in Outlets.</p>}
-                {overview.outlets.map(outlet => (
-                  <div key={outlet.id}>
-                    <BranchRow
-                      outlet={outlet}
-                      s={draft.outlets[outlet.id]}
-                      status={overview.branchStatus?.[outlet.id]}
-                      url={branchUrl(outlet.id)}
-                      open={openBranch === outlet.id}
-                      onOpen={() => setOpenBranch(openBranch === outlet.id ? null : outlet.id)}
-                      onToggle={v => setOutlet(outlet.id, { ...draft.outlets[outlet.id], enabled: v })}
-                    />
-                    {openBranch === outlet.id && (
-                      <BranchCard
-                        outlet={outlet}
-                        s={draft.outlets[outlet.id]}
-                        url={branchUrl(outlet.id)}
-                        paymentsReady={!!overview.payments?.ready}
-                        onChange={s => setOutlet(outlet.id, s)}
-                      />
-                    )}
-                  </div>
-                ))}
-                {dirty && <p className="os-hint">Remember to press <strong>Save changes</strong> at the top.</p>}
-              </section>
             )}
 
             {tab === "payments" && <PaymentsCard payments={overview.payments} />}
@@ -1038,6 +1152,24 @@ export function OnlineStorePage() {
           </>
         )}
       </div>
+
+      {panelOutlet && (
+        <BranchDrawer
+          outlet={panelOutlet}
+          s={draft.outlets[panelOutlet.id]}
+          status={overview.branchStatus?.[panelOutlet.id]}
+          url={branchUrl(panelOutlet.id)}
+          clash={clashes[panelOutlet.id]}
+          paymentsReady={!!overview.payments?.ready}
+          dirty={dirty}
+          saving={saving}
+          focus={panel.focus}
+          onChange={s => setOutlet(panelOutlet.id, s)}
+          onSave={async () => { if (await save()) setPanel(null); }}
+          onClose={() => { setPanel(null); setError(""); }}
+        />
+      )}
+      {panelOutlet && error && <div className="os-toast-err">{error}</div>}
     </>
   );
 }
