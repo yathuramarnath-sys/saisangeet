@@ -70,14 +70,19 @@ export function BrandBanner({ store }) {
 }
 
 /** Who the customer is buying from and paying (payer-payee transparency). */
-export function SellerFooter({ store }) {
+export function SellerFooter({ store, branch }) {
   const s = store.seller || {};
+  // FSSAI licence: the branch's own, else the business one (branch picker: show only if all share one)
+  const fssai = branch ? branch.fssaiNo
+    : [...new Set((store.branches || []).map(b => b.fssaiNo).filter(Boolean))].length === 1
+      ? store.branches.find(b => b.fssaiNo).fssaiNo : s.fssaiNo;
   return (
     <footer className="powered seller">
       <span>
         Sold and fulfilled by <strong>{s.legalName || store.name}</strong>
         {s.gstin ? ` · GSTIN ${s.gstin}` : ""}
       </span>
+      {fssai && <span className="fssai">FSSAI Lic. No. {fssai}</span>}
       <span>Payments are made to the restaurant · Ordering platform by Plato</span>
     </footer>
   );

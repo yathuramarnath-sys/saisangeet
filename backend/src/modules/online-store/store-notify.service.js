@@ -19,11 +19,18 @@ function restaurantNameFor(tenantId) {
 
 const TEXT = {
   // Each phrase completes "…your order #{{2}} is {{3}}." in template plato_order_update
-  received:   () => "received. The restaurant will confirm it shortly",
-  accepted:   (o) => `accepted and will be ready in about ${o.etaMin || 20} minutes`,
+  received:   (o) => (o.meta?.scheduledLabel
+    ? `received for ${o.meta.scheduledLabel}. The restaurant will confirm it closer to the time`
+    : "received. The restaurant will confirm it shortly"),
+  accepted:   (o) => (o.meta?.scheduledLabel
+    ? `accepted for ${o.meta.scheduledLabel}`
+    : `accepted and will be ready in about ${o.etaMin || 20} minutes`),
   food_ready: (o) => (o.meta?.mode === "delivery" ? "packed and waiting for the delivery rider" : "ready — please collect it at the counter"),
   dispatched: () => "out for delivery",
   completed:  (o) => (o.meta?.mode === "delivery" ? "delivered. Enjoy your meal!" : "picked up. Enjoy your meal!"),
+  cancelled:  (o) => (o.meta?.paymentStatus === "paid"
+    ? "cancelled as you asked. Your payment will be refunded in full"
+    : "cancelled as you asked"),
   rejected:   (o) => (o.meta?.paymentStatus === "paid"
     ? `cancelled by the restaurant${o.rejectReason ? ` (${o.rejectReason})` : ""}. Your payment will be refunded in full`
     : `cancelled by the restaurant${o.rejectReason ? ` (${o.rejectReason})` : ""}`),

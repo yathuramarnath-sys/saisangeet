@@ -21,7 +21,7 @@ const {
   saveOnlineOrder,
 } = require("../online-orders/online-orders.repository");
 const { isDatabaseEnabled } = require("../../db/database-mode");
-const { getStoreSettings, isOpenAt, effectivePayment, openState } = require("./online-store.service");
+const { getStoreSettings, isOpenAt, effectivePayment, openState, scheduleSlots, releaseTimeFor } = require("./online-store.service");
 const { distanceKm: distanceBetween } = require("./location.service");
 const { rememberFromOrder } = require("./store-customers.service");
 const { getStoreCustomer }  = require("../../db/store-customers.repository");
@@ -135,6 +135,12 @@ async function getBranchMenu(branchSlug) {
       hours: openState(settings).today || settings.hours, minOrder: settings.minOrder,
       pickup: settings.pickup, delivery: settings.delivery, payment: effectivePayment(settings),
       address: settings.address, phone: settings.phone, location: settings.location,
+      // "Order for later" times (empty when the branch doesn't take scheduled orders)
+      schedule: {
+        enabled:  settings.schedule.enabled && !settings.paused,
+        pickup:   scheduleSlots(settings, "pickup"),
+        delivery: scheduleSlots(settings, "delivery"),
+      },
     },
     categories: categories
       .filter(c => usedCats.has(c.id))
@@ -174,14 +180,29 @@ async function quoteCart(branchSlug, cart = {}, { phone = null } = {}) {
   const branch = findBranch(branchSlug);
   if (!branch) return { canOrder: false, errors: ["This branch is not taking online orders."] };
   const { outlet, settings } = branch;
-  const { hhmm } = nowIst();
   const errors = [];
-
-  const state = branchState(settings, hhmm);
-  if (!state.open) errors.push(state.reason);
-
   const mode = cart.mode === "delivery" ? "delivery" : "pickup";
   if (!settings[mode].enabled) errors.push(mode === "delivery" ? "Delivery is not available." : "Pickup is not available.");
+
+  // Order for later: the slot must be one we offer; then the shop may be closed right now
+  let scheduled = null;
+  if (cart.scheduledFor) {
+    const at = new Date(cart.scheduledFor);
+    const slot = Number.isNaN(at.getTime()) ? null
+      : scheduleSlots(settings, mode).find(sl => sl.at === at.toISOString());
+    if (!slot) errors.push(settings.schedule.enabled
+      ? "That time is no longer available. Please pick another time."
+      : "This branch doesn't take orders for later.");
+    else scheduled = slot;
+  }
+  // Menu times, happy hours etc. are checked for when the food is made
+  const when = scheduled ? new Date(scheduled.at) : new Date();
+  const { hhmm } = nowIst(when);
+
+  if (!scheduled) {
+    const state = branchState(settings, hhmm);
+    if (!state.open) errors.push(state.reason);
+  }
 
   const data     = getOwnerSetupData();
   const catById  = Object.fromEntries((data.menu?.categories || []).map(c => [c.id, c]));
@@ -263,7 +284,7 @@ async function quoteCart(branchSlug, cart = {}, { phone = null } = {}) {
   // Offer from Owner → Discounts (one per order, the biggest saving)
   const catNames = Object.fromEntries((data.menu?.categories || []).map(c => [c.id, c.name]));
   const firstOrder = await isFirstOrder(getCurrentTenantId(), phone);
-  const best = offers.bestOffer(data.discounts?.rules, lines, { outletName: outlet.name, firstOrder, catNames });
+  const best = offers.bestOffer(data.discounts?.rules, lines, { outletName: outlet.name, firstOrder, catNames, now: offers.istNow(when) });
   const discount = best.applied ? Math.min(best.applied.amount, subtotal) : 0;
 
   // GST on the discounted amount, spread over the bill the same way the POS does
@@ -290,6 +311,7 @@ async function quoteCart(branchSlug, cart = {}, { phone = null } = {}) {
     loginOffer: best.loginFor,  // "Log in — ₹50 off your first order"
     compare,
     etaMins: mode === "delivery" ? settings.delivery.etaMins : settings.pickup.prepMins,
+    scheduled,   // { at, label } for "order for later", else null
   };
 }
 
@@ -360,6 +382,7 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
   const fullAddress = [c.address, c.landmark && `Landmark: ${c.landmark}`].filter(Boolean).join(", ");
   const order = addOnlineOrder(tenantId, outletId, {
     platform: "Store",
+    status:   quote.scheduled ? "scheduled" : "pending",
     source:   "store",                    // not an aggregator (UrbanPiper / Dyno)
     orderId:  nextOrderNo(tenantId, outletId),
     customer: { name: c.name, phone: `+${phone}`, address: quote.mode === "delivery" ? fullAddress : "" },
@@ -373,6 +396,7 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
     total:  quote.total,
     etaMin: quote.etaMins,
     notes:  [
+      quote.scheduled ? `⏰ FOR ${quote.scheduled.label.toUpperCase()}` : "",
       quote.mode === "delivery" ? "🛵 DELIVERY" : "🛍️ PICKUP",
       paid ? "✅ PAID ONLINE" : quote.mode === "delivery" ? "Cash on delivery" : "Pay at counter",
       quote.discount > 0 ? `🏷️ ${quote.offer?.name || "Offer"} −₹${quote.discount}` : "",
@@ -397,6 +421,10 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
       customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
       // Branch setting at order time: a POS that receives it accepts + sends KOT itself
       autoAccept:    !!getStoreSettings().outlets[outletId]?.autoAccept,
+      // Order for later: waits as "scheduled" and reaches the POS at releaseAt
+      scheduledFor:   quote.scheduled?.at || null,
+      scheduledLabel: quote.scheduled?.label || "",
+      releaseAt:      quote.scheduled ? releaseTimeFor(getStoreSettings().outlets[outletId], quote.mode, quote.scheduled.at) : null,
     },
   });
   // Persist like Swiggy / Zomato orders, so it survives restarts and shows in Online Orders history
@@ -428,6 +456,7 @@ const STATUS_LABEL = {
   delivered:  "Delivered",
   completed:  { pickup: "Picked up — enjoy your meal!", delivery: "Delivered — enjoy your meal!" },
   cancelled:  "Cancelled",
+  scheduled:  "Order scheduled",
 };
 
 function statusLabel(status, mode) {
@@ -443,6 +472,10 @@ function toCustomerView(order, outletName) {
     status:      order.status,
     statusLabel: statusLabel(order.status, m.mode),
     rejectReason: order.status === "rejected" ? (order.rejectReason || "") : "",
+    cancelledBy: order.status === "cancelled" ? (order.cancelledBy || m.cancelledBy || "") : "",
+    canCancel:   order.status === "pending" || order.status === "scheduled",
+    scheduledFor:   m.scheduledFor || null,
+    scheduledLabel: m.scheduledLabel || "",
     mode:        m.mode,
     branchSlug:  m.branchSlug,
     branchName:  outletName || "",
@@ -474,6 +507,22 @@ async function getCustomerOrder(tenantId, orderId, phone) {
   return row && row.order.meta?.customerPhone === phone ? toCustomerView(row.order, outletName(row.outletId)) : null;
 }
 
+/**
+ * The customer cancels their own order — only before the restaurant accepts.
+ * @returns {Promise<{ order } | { error, message }>}
+ */
+async function cancelCustomerOrder(tenantId, orderId, phone, { io, reason } = {}) {
+  const { cancelByCustomer } = require("../online-orders/online-order-actions");
+  for (const o of getOwnerSetupData().outlets || []) {
+    const hit = getOnlineOrders(tenantId, o.id).find(x => x.id === orderId);
+    if (!hit) continue;
+    if (hit.platform !== "Store" || hit.meta?.customerPhone !== phone) return { error: 404, message: "Order not found" };
+    const r = await cancelByCustomer(tenantId, o.id, hit.id, { io, reason });
+    return r.error ? r : { order: toCustomerView(r.order, o.name), refund: r.refund };
+  }
+  return { error: 404, message: "Order not found" };
+}
+
 async function listCustomerOrders(tenantId, phone) {
   const fromDb = await listOnlineOrdersForCustomer(tenantId, phone, 20);
   if (fromDb.length) return fromDb.map(r => toCustomerView(r.order, outletName(r.outletId)));
@@ -496,4 +545,4 @@ async function sellableItemCount(outletId) {
     (Number(i.onlinePrice) > 0 || Number(i.price) > 0)).length;
 }
 
-module.exports = { sellableItemCount, getBranchMenu, quoteCart, prepareOrder, commitOrder, placeOrder, getCustomerOrder, listCustomerOrders };
+module.exports = { sellableItemCount, getBranchMenu, quoteCart, prepareOrder, commitOrder, placeOrder, getCustomerOrder, listCustomerOrders, cancelCustomerOrder };

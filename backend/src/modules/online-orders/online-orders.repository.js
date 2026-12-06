@@ -84,6 +84,7 @@ async function loadTodayOnlineOrders() {
   const rows = await query(
     `SELECT * FROM online_orders
      WHERE received_at > NOW() - INTERVAL '24 hours'
+        OR status = 'scheduled'          -- orders for tomorrow must survive a restart
      ORDER BY received_at DESC
      LIMIT 1000`
   );

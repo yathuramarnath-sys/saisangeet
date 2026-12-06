@@ -206,6 +206,47 @@ function StoreLinkCard({ overview, onOverview, setError }) {
   );
 }
 
+// ─── Google & Instagram "Order online" buttons ───────────────────────────────
+
+/** Where to paste the store link so customers who find the restaurant on Google Maps / Instagram order here. */
+function GetFoundCard({ url }) {
+  if (!url) return null;
+  return (
+    <section className="os-card">
+      <h3>Get orders from Google &amp; Instagram</h3>
+      <p className="os-muted">
+        Paste your store link in these places — customers who find you on Google Maps or Instagram then order
+        directly from you, with no commission.
+      </p>
+      <div className="os-link-row">
+        <code>{url}</code>
+        <CopyButton text={url} />
+      </div>
+      <div className="os-getfound">
+        <div>
+          <h4>📍 Google (Search &amp; Maps)</h4>
+          <ol>
+            <li>Open <a href="https://business.google.com" target="_blank" rel="noreferrer">business.google.com</a> with the Google account that manages your restaurant (or search your restaurant name on Google and tap <em>Edit profile</em>).</li>
+            <li>Go to <strong>Edit profile → Contact</strong> (some profiles show it under <strong>Food ordering</strong> or <strong>Order ahead links</strong>).</li>
+            <li>Tap <strong>Add link</strong>, paste the link above, choose <strong>Pickup &amp; delivery</strong>, and save.</li>
+            <li>Also paste it as your <strong>Menu link</strong>. Google checks new links — the <em>Order online</em> button can take a few days to appear.</li>
+          </ol>
+        </div>
+        <div>
+          <h4>📸 Instagram</h4>
+          <ol>
+            <li>Use a Business or Creator account. Open your profile → <strong>Edit profile</strong>.</li>
+            <li>Tap <strong>Action buttons → Order food</strong> (or <strong>Add action button</strong>).</li>
+            <li>Choose <strong>Add link</strong> / your own website, paste the link above and save.</li>
+            <li>Also put the link in your <strong>bio</strong>, and add a <em>Link</em> sticker to stories with today's specials.</li>
+          </ol>
+        </div>
+      </div>
+      <p className="os-hint">Menu names in Google and Instagram change from time to time — if you can't find an option, look for "order", "menu" or "website".</p>
+    </section>
+  );
+}
+
 // ─── Own domain: 3 clear steps ────────────────────────────────────────────────
 
 function DomainCard({ overview, onOverview, setError }) {
@@ -574,6 +615,12 @@ function BranchEditor({ outlet, s, url, waUrl, clash, paymentsReady, onChange })
       {!s.enabled && (
         <p className="os-note">This branch is <strong>hidden from customers</strong>. Set it up, then switch it on at the top.</p>
       )}
+      {!outlet.fssaiNo && (
+        <p className="os-warn">
+          FSSAI licence number missing. Food sold online must show it — add it in <strong>Outlets → {outlet.name} → FSSAI No.</strong>
+          {" "}It then shows at the bottom of this branch's menu.
+        </p>
+      )}
 
       <Section id="bx-link" title="Branch link & QR" hint="Print this QR on tables and bills — it opens this branch's menu.">
         <div className="os-branch-link">
@@ -687,6 +734,20 @@ function BranchEditor({ outlet, s, url, waUrl, clash, paymentsReady, onChange })
         {!s.pickup.enabled && !s.delivery.enabled && (
           <p className="os-warn">Turn on Pickup or Delivery — otherwise this branch won't show in the store.</p>
         )}
+        <div className="os-mode">
+          <Toggle checked={!!s.schedule?.enabled}
+            onChange={v => set({ schedule: { ...(s.schedule || { days: 1 }), enabled: v } })}
+            label="⏰ Order for later"
+            hint="Customers pick a time inside your opening hours — even while you're closed. The order reaches the POS prep time + 15 min before that time." />
+          {s.schedule?.enabled && (
+            <div className="os-seg" style={{ marginTop: 8 }}>
+              <button type="button" className={s.schedule.days === 0 ? "on" : ""}
+                onClick={() => set({ schedule: { ...s.schedule, days: 0 } })}>Today only</button>
+              <button type="button" className={s.schedule.days !== 0 ? "on" : ""}
+                onClick={() => set({ schedule: { ...s.schedule, days: 1 } })}>Today &amp; tomorrow</button>
+            </div>
+          )}
+        </div>
       </Section>
 
       <Section id="bx-prices" title="Website prices" hint="Offers like happy hours and first-order discounts are set up in Discounts.">
@@ -986,6 +1047,7 @@ function BranchRow({ outlet, s, status, url, clash, onOpen, onToggle }) {
           <small>{outlet.city}{url ? ` · ${url.replace(/^https:\/\//, "")}` : ""}</small>
           {clash && <small className="os-err-text">Same link as “{clash}” — open and change it</small>}
           {!clash && s.enabled && !(s.address && s.phone && s.location) && <small className="os-warn-text">Add address, phone and map pin</small>}
+          {!clash && s.enabled && !outlet.fssaiNo && <small className="os-warn-text">Add FSSAI licence no. in Outlets</small>}
         </div>
         <div className="os-brow-meta">
           <span className={`os-pill ${!s.enabled ? "off" : status?.open ? "ok" : "warn"}`}>
@@ -1201,6 +1263,7 @@ export function OnlineStorePage() {
               <>
                 <StoreLinkCard overview={overview} onOverview={applyOverview} setError={setError} />
                 <DomainCard overview={overview} onOverview={applyOverview} setError={setError} />
+                <GetFoundCard url={overview.storeUrl} />
               </>
             )}
 

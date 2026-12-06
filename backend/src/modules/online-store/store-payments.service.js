@@ -142,10 +142,8 @@ async function finalizePaid({ rzpOrderId, rzpPaymentId, io }) {
   );
   await repo.updateStorePayment(rzpOrderId, { onlineOrderId: order.id });
 
-  if (io) io.to(`outlet:${tenantId}:${outletId}`).emit("online:order:new", { order, outletId });
+  require("./store-schedule.service").announceNewOrder(io, tenantId, outletId, order);
   console.log(`[store-pay] paid + committed | tenant=${tenantId} | ${order.orderId} | ₹${order.total} | ${rzpPaymentId}`);
-  require("./store-notify.service").notifyOrder(tenantId, order, "received").catch(() => {});
-  require("./store-notify.service").notifyStaffNewOrder(tenantId, outletId, order).catch(() => {});
 
   // No transfer yet: the restaurant's share is sent only when it ACCEPTS the order
   // (settleForOrder). A rejection before that refunds from Plato's account with
@@ -219,7 +217,7 @@ async function settle(tenantId, rzpOrderId, rzpPaymentId) {
  * order: cash orders and unknown ids are ignored.
  * @returns {{ refunded: boolean, refundId? }}
  */
-async function refundForOrder(tenantId, outletId, onlineOrderId) {
+async function refundForOrder(tenantId, outletId, onlineOrderId, { reason = "Order rejected by restaurant", status = "rejected" } = {}) {
   const record = await repo.getStorePaymentByOnlineOrder(onlineOrderId);
   if (!record || record.tenantId !== tenantId || record.status !== "paid") return { refunded: false };
 
@@ -230,7 +228,7 @@ async function refundForOrder(tenantId, outletId, onlineOrderId) {
       amount: record.amountPaise,
       speed:  "optimum",
       ...(transferred ? { reverse_all: 1 } : {}),
-      notes:  { reason: "Order rejected by restaurant", onlineOrderId },
+      notes:  { reason, onlineOrderId },
     });
   } catch (err) {
     // Keep it visible for retry — a customer's money must never be forgotten
@@ -244,7 +242,7 @@ async function refundForOrder(tenantId, outletId, onlineOrderId) {
     status: "refunded", detail: { refund: { id: refund.id, status: refund.status, at: new Date().toISOString() } },
   });
   runWithTenant(tenantId, () =>
-    updateOnlineOrderStatus(tenantId, outletId, onlineOrderId, "rejected", {
+    updateOnlineOrderStatus(tenantId, outletId, onlineOrderId, status, {
       refund: { id: refund.id, status: refund.status },
     })
   );

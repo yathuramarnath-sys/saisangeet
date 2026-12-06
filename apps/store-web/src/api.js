@@ -88,6 +88,7 @@ export const api = {
   pollWaLogin:  (code, key)       => request(`/login/whatsapp/poll`, { method: "POST", body: { code, key } }),
   placeOrder:(slug, branch, body) => request(`/${slug}/${branch}/orders`, { method: "POST", body, auth: true }),
   order:     (slug, id)           => request(`/${slug}/orders/${id}`, { auth: true }),
+  cancelOrder: (slug, id)         => request(`/${slug}/orders/${id}/cancel`, { method: "POST", body: {}, auth: true }),
   myOrders:  (slug)               => request(`/${slug}/me/orders`, { auth: true }),
   me:        (slug)               => request(`/${slug}/me`, { auth: true }),
   verifyPayment: (slug, resp)     => request(`/${slug}/payments/verify`, { method: "POST", body: resp, auth: true }),

@@ -55,13 +55,13 @@ const {
   quoteCart,
   placeOrder,
   getCustomerOrder,
+  cancelCustomerOrder,
   listCustomerOrders,
 } = require("./store-orders.service");
 const { storeOtpLimiter, storeOrderLimiter, generalLimiter } = require("../../middleware/rate-limit");
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
 const { prepareOrder, sellableItemCount } = require("./store-orders.service");
 const payments = require("./store-payments.service");
-const { notifyOrder, notifyStaffNewOrder } = require("./store-notify.service");
 const whatsapp = require("../../services/whatsapp-cloud.service");
 const {
   saveStoreDomain,
@@ -132,7 +132,8 @@ async function buildOverview(tenantId) {
 
   const outlets = (getOwnerSetupData().outlets || [])
     .filter(o => o.isActive !== false)
-    .map(o => ({ id: o.id, name: o.name, city: o.city || "" }));
+    .map(o => ({ id: o.id, name: o.name, city: o.city || "",
+                 fssaiNo: String(o.fssaiNo || getOwnerSetupData().businessProfile?.fssaiNo || "").trim() }));
 
   const platoLink = subdomain
     ? await domains.checkPlatoSubdomain(subdomain).catch(err => ({ hostname: `${subdomain}.${env.storeBaseDomain}`, error: err.message }))
@@ -495,6 +496,15 @@ storePublicRouter.get("/:slug/orders/:id", requireCustomer, withStore, asyncHand
   res.json(order);
 }));
 
+/** Customer cancels their own order — only while the restaurant hasn't accepted it. */
+storePublicRouter.post("/:slug/orders/:id/cancel", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {
+  const { tenantId } = req.storeTenant;
+  const r = await runWithTenant(tenantId, () =>
+    cancelCustomerOrder(tenantId, req.params.id, req.customer.phone, { io: req.app.locals.io, reason: req.body?.reason }));
+  if (r.error) return res.status(r.error).json({ message: r.message });
+  res.json(r);
+}));
+
 storePublicRouter.get("/:slug/me/orders", requireCustomer, withStore, asyncHandler(async (req, res) => {
   const { tenantId } = req.storeTenant;
   res.json(await runWithTenant(tenantId, () => listCustomerOrders(tenantId, req.customer.phone)));
@@ -546,16 +556,8 @@ storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustom
   );
   if (result.errors) return res.status(400).json({ message: result.errors[0], errors: result.errors });
 
-  const io = req.app.locals.io;
-  if (io) {
-    io.to(`outlet:${tenantId}:${result.outletId}`).emit("online:order:new", {
-      order: result.order,
-      outletId: result.outletId,
-    });
-  }
-  console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}`);
-  notifyOrder(tenantId, result.order, "received").catch(() => {});
-  notifyStaffNewOrder(tenantId, result.outletId, result.order).catch(() => {});
+  require("./store-schedule.service").announceNewOrder(req.app.locals.io, tenantId, result.outletId, result.order);
+  console.log(`[store] order placed | tenant=${tenantId} | outlet=${result.outletId} | ${result.order.orderId} | ₹${result.order.total}${result.order.meta?.scheduledLabel ? ` | for ${result.order.meta.scheduledLabel}` : ""}`);
   const view = await runWithTenant(tenantId, () => getCustomerOrder(tenantId, result.order.id, req.customer.phone));
   res.status(201).json(view);
 }));

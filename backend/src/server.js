@@ -477,6 +477,9 @@ server.listen(env.port, () => {
 
       // Retry failed online-store refunds every 15 min
       scheduleStoreRefundRetry();
+
+      // Release "order for later" orders to the POS when they are due
+      require("./modules/online-store/store-schedule.service").scheduleOrderRelease(io);
     })
     .catch((err) => {
       // Migration errors are non-fatal — server stays up on JSON file fallback
@@ -485,5 +488,6 @@ server.listen(env.port, () => {
       // Still schedule background jobs even if DB is unavailable
       scheduleBackup();
       scheduleDailySalesReport();
+      require("./modules/online-store/store-schedule.service").scheduleOrderRelease(io);
     });
 });

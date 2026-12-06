@@ -543,7 +543,8 @@ async function deviceSendKotHandler(req, res) {
         note:     i.note || ""
       })),
       tableId,
-      orderId
+      orderId,
+      onlineOrderId: req.body.onlineOrderId || null,   // Plato store order → auto "Ready" when the kitchen is done
     };
 
     addKot(tenantId, outletId, kot);
@@ -657,6 +658,7 @@ async function deviceUpdateKotStatusHandler(req, res) {
   const { outletId } = req.query;
   const { status } = req.body;
   const tenantId = req.user?.tenantId || "default";
+  const before  = getKots(tenantId, outletId).find(k => k.id === req.params.id) || null;
   const updated = updateKotStatus(tenantId, outletId, req.params.id, status);
   if (!updated && status !== "bumped") {
     return res.status(404).json({ error: "KOT not found" });
@@ -664,6 +666,12 @@ async function deviceUpdateKotStatusHandler(req, res) {
   const io = req.app.locals.io;
   if (io && outletId) {
     io.to(`outlet:${tenantId}:${outletId}`).emit("kot:status", { id: req.params.id, status });
+  }
+  // Plato store order: kitchen ready → online order ready + WhatsApp to the customer
+  if (before && (status === "ready" || status === "bumped") && before.status !== "ready") {
+    const { onKotReady } = require("../online-orders/online-order-actions");
+    onKotReady(tenantId, outletId, before, getKots(tenantId, outletId), { io })
+      .catch(err => console.warn("[KOT] online auto-ready failed:", err.message));
   }
   res.json(updated || { id: req.params.id, status });
 }

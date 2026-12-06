@@ -75,8 +75,8 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
     if (!socket) return;
     function handleNew({ order }) {
       setOrders(prev => {
-        // Deduplicate by id
-        if (prev.some(o => o.id === order.id)) return prev;
+        // Deduplicate by id (an order for later arrives again when it is due → take the new status)
+        if (prev.some(o => o.id === order.id)) return prev.map(o => (o.id === order.id ? { ...o, ...order } : o));
         return [order, ...prev];
       });
       // Play alert sound
@@ -92,8 +92,16 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
         osc.stop(ctx.currentTime + 0.6);
       } catch (_) {}
     }
+    // Status changes from the kitchen (auto Ready), the customer (cancel) or another terminal
+    function handleUpdate({ order }) {
+      if (!order?.id) return;
+      setOrders(prev => prev.some(o => o.id === order.id)
+        ? prev.map(o => (o.id === order.id ? { ...o, ...order } : o))
+        : [order, ...prev]);
+    }
     socket.on("online:order:new", handleNew);
-    return () => socket.off("online:order:new", handleNew);
+    socket.on("online:order:update", handleUpdate);
+    return () => { socket.off("online:order:new", handleNew); socket.off("online:order:update", handleUpdate); };
   }, [socket]);
 
   // ── Borzo delivery status updates ───────────────────────────────────────
@@ -125,7 +133,8 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
     // Network errors still accept locally so the POS keeps working offline.
     api.post(`/online-orders/${order.id}/accept`, { outletId, prepMins })
       .then(() => onAccept(order))
-      .catch(err => { if (err?.status !== 409) onAccept(order); });
+      // 409 can also mean the customer just cancelled → reload the real status
+      .catch(err => { if (err?.status !== 409) onAccept(order); else fetchOrders(); });
   }
 
   // ── Mark food ready ──────────────────────────────────────────────────────
@@ -161,7 +170,9 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
   }
 
   // "Ready" also holds store orders that are out for delivery
-  const inTab        = (o, t) => o.status === t || (t === "food_ready" && o.status === "dispatched");
+  // "Rejected" also holds orders the customer cancelled before accept
+  const inTab        = (o, t) => o.status === t || (t === "food_ready" && o.status === "dispatched") ||
+    (t === "rejected" && o.status === "cancelled");
   const visible      = orders.filter(o => inTab(o, filter));
   const pendingCount = orders.filter(o => o.status === "pending").length;
 
@@ -184,11 +195,12 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
 
           {/* Status tabs */}
           <div className="oo-tabs">
-            {["pending","accepted","food_ready","completed","rejected"].map(t => (
+            {["pending","accepted","food_ready","completed","rejected",
+              ...(orders.some(o => o.status === "scheduled") ? ["scheduled"] : [])].map(t => (
               <button key={t} type="button"
                 className={`oo-tab${filter === t ? " active" : ""}`}
                 onClick={() => setFilter(t)}>
-                {t === "food_ready" ? "Ready" : t === "completed" ? "Done" : t.charAt(0).toUpperCase() + t.slice(1)}
+                {t === "food_ready" ? "Ready" : t === "completed" ? "Done" : t === "rejected" ? "Cancelled" : t === "scheduled" ? "⏰ Later" : t.charAt(0).toUpperCase() + t.slice(1)}
                 <span className="oo-tab-count">
                   {orders.filter(o => inTab(o, t)).length}
                 </span>
@@ -202,7 +214,7 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
               <div className="pset-empty" style={{ padding: 40 }}>Loading orders…</div>
             ) : visible.length === 0 ? (
               <div className="pset-empty" style={{ padding: 40 }}>
-                No {filter} orders right now
+                No {filter === "scheduled" ? "orders for later" : `${filter} orders`} right now
               </div>
             ) : (
               visible.map(order => {
@@ -225,6 +237,13 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                         <span className="oo-eta">🕐 {order.etaMin} min ETA</span>
                       )}
                     </div>
+
+                    {/* Order for later */}
+                    {order.meta?.scheduledLabel && (
+                      <div className="oo-notes" style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700 }}>
+                        ⏰ {order.meta.mode === "delivery" ? "Deliver at" : "Pickup at"} {order.meta.scheduledLabel}
+                      </div>
+                    )}
 
                     {/* Customer */}
                     <div className="oo-customer">
@@ -368,8 +387,23 @@ export function OnlineOrdersPanel({ outletId, outletName, outletAddress, socket,
                           ✓ {order.meta?.mode === "delivery" ? "Delivered" : "Picked up"}
                         </span>
                       )}
+                      {filter === "scheduled" && (
+                        <div className="oo-actions">
+                          <span className="oo-status-pill accepted" style={{ background: "#fef3c7", color: "#92400e" }}>
+                            Comes to Pending {order.meta?.releaseAt
+                              ? new Date(order.meta.releaseAt).toLocaleString("en-IN", { hour: "numeric", minute: "2-digit", day: "numeric", month: "short" })
+                              : "before the time"}
+                          </span>
+                          <button type="button" className="oo-reject-btn"
+                            onClick={() => { setRejectTarget(order); setRejectReason(REJECT_REASONS[0]); }}>
+                            Reject
+                          </button>
+                        </div>
+                      )}
                       {filter === "rejected" && (
-                        <span className="oo-status-pill rejected">✕ {order.rejectReason}</span>
+                        <span className="oo-status-pill rejected">
+                          ✕ {order.status === "cancelled" ? "Cancelled by customer" : order.rejectReason}
+                        </span>
                       )}
                     </div>
                   </div>

@@ -15692,3 +15692,9 @@ button.inv-toggle:focus-visible {
 /* Reports → Customers: All / Online / Repeat filter */
 .rpt-view-btn { border: 1.5px solid #d1d5db; background: #fff; color: #374151; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .rpt-view-btn.on { background: #059669; border-color: #059669; color: #fff; }
+
+/* Online Store → Store link: Google & Instagram guide */
+.os-getfound { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; margin: 14px 0 8px; }
+.os-getfound > div { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.os-getfound ol { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55; display: grid; gap: 4px; }
+.os-card .os-link-row + .os-getfound { margin-top: 14px; }

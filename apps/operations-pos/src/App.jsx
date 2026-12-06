@@ -1425,6 +1425,15 @@ export function App() {
           });
         });
 
+        // ── Online order changed elsewhere (customer cancelled, kitchen ready) ──
+        socket.on("online:order:update", (payload) => {
+          const order = payload?.order;
+          if (order?.status === "cancelled" && order.cancelledBy === "customer") {
+            setPendingOnlineCount(n => Math.max(0, n - 1));
+            showToast(`✕ Customer cancelled online order ${order.orderId}`);
+          }
+        });
+
         // ── QR table orders from customers (handled by Captain App; POS just shows badge) ──
         socket.on("customer:order:new", (order) => {
           setPendingQRCount(n => n + 1);
@@ -3164,6 +3173,8 @@ export function App() {
       outletId:    outlet?.id,
       tableId:     ticketId,
       tableNumber: onlineOrder.orderId,
+      // Plato store order: when the kitchen marks this KOT ready, the customer is told automatically
+      onlineOrderId: onlineOrder.platform === "Store" ? onlineOrder.id : undefined,
       items:       posItems.filter(i => !i.isCharge)   // kitchen doesn't need charge lines
     }).catch(() => {});
 
