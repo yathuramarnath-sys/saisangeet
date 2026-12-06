@@ -87,10 +87,11 @@ function ModeToggle({ branch, mode, setMode }) {
  * Plato number; that message proves the number, and this page logs in by
  * itself (polling). No SMS / template needed. OTP stays as a fallback.
  */
-function WhatsAppLogin({ slug, branch, onDone }) {
+function WhatsAppLogin({ slug, branch, onDone, onOff }) {
   const [wa, setWa]       = useState(null);
-  const [state, setState] = useState("loading");   // loading | ready | waiting | off
+  const [state, setState] = useState("loading");   // loading | ready | waiting | expired | off
   const doneRef = useRef(false);
+  useEffect(() => { if (state === "off") onOff?.(); }, [state]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true;
@@ -181,15 +182,13 @@ export function LoginBox({ onDone, slug, branch }) {
     finally { setBusy(false); }
   }
 
+  // WhatsApp login is the way in; the SMS code shows only if WhatsApp login can't start
+  const [waOff, setWaOff] = useState(!slug);
+
   return (
     <div className="login-box">
-      {slug && !sent && (
-        <>
-          <WhatsAppLogin slug={slug} branch={branch} onDone={onDone} />
-          <div className="login-or"><span>or get a code by SMS</span></div>
-        </>
-      )}
-      {!sent ? (
+      {slug && !sent && !waOff && <WhatsAppLogin slug={slug} branch={branch} onDone={onDone} onOff={() => setWaOff(true)} />}
+      {!waOff ? null : !sent ? (
         <form onSubmit={send}>
           <label className="field">
             <span>Mobile number</span>
@@ -271,6 +270,11 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
   const [method, setMethod] = useState(pay.online ? "online" : "cash");
   const [payNote, setPayNote] = useState("");
   const loggedIn = !!customer || !!session.token;
+  // Now or later ("order for later" — the branch offers time slots)
+  const slots    = menu.branch.schedule?.[mode] || [];
+  const [when, setWhen] = useState(menu.branch.open ? "now" : "later");
+  const [slotAt, setSlotAt] = useState("");
+  const scheduledFor = when === "later" ? (slots.find(sl => sl.at === slotAt)?.at || slots[0]?.at || "") : "";
 
   // Saved details fill in automatically once the profile arrives
   useEffect(() => {
@@ -301,13 +305,13 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
     let alive = true;
     setQuoting(true);
     const t = setTimeout(() => {
-      api.quote(store.slug, branch.slug, { mode, items, lat: profile.lat, lng: profile.lng })
+      api.quote(store.slug, branch.slug, { mode, items, lat: profile.lat, lng: profile.lng, scheduledFor: scheduledFor || undefined })
         .then(q => alive && setQuote(q))
         .catch(err => alive && setError(err.message))
         .finally(() => alive && setQuoting(false));
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [store.slug, branch.slug, mode, items, profile.lat, profile.lng, loggedIn]);   // login → first-order offer
+  }, [store.slug, branch.slug, mode, items, profile.lat, profile.lng, loggedIn, scheduledFor]);   // login → first-order offer
 
   const needsAddress = mode === "delivery";
   const detailsOk = profile.name.trim() && (!needsAddress || profile.address.trim().length >= 8);
@@ -315,6 +319,7 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
 
   const orderBody = () => ({
     mode, items, payment: method, notes,
+    scheduledFor: scheduledFor || undefined,
     name: profile.name, address: profile.address, landmark: profile.landmark,
     lat: profile.lat, lng: profile.lng,
     addressId: addressId === NEW_ADDRESS ? undefined : addressId,
@@ -405,6 +410,37 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
             </ul>
             <textarea className="notes" rows={2} maxLength={300} placeholder="Cooking instructions (optional) — e.g. less spicy"
               value={notes} onChange={e => setNotes(e.target.value)} />
+          </section>
+        )}
+
+        {items.length > 0 && (menu.branch.schedule?.enabled) && (
+          <section className="card when-card">
+            <h3>When?</h3>
+            <div className="mode-toggle when-seg" role="tablist">
+              <button type="button" role="tab" aria-selected={when === "now"} className={when === "now" ? "active" : ""}
+                disabled={!menu.branch.open} onClick={() => setWhen("now")}>
+                {menu.branch.open ? `Now · ~${mode === "delivery" ? menu.branch.delivery.etaMins : menu.branch.pickup.prepMins} min` : "Now · closed"}
+              </button>
+              <button type="button" role="tab" aria-selected={when === "later"} className={when === "later" ? "active" : ""}
+                disabled={!slots.length} onClick={() => setWhen("later")}>
+                ⏰ Later
+              </button>
+            </div>
+            {when === "later" && (slots.length ? (
+              <label className="field">
+                <span>{mode === "delivery" ? "Deliver at" : "Ready for pickup at"}</span>
+                <select value={scheduledFor} onChange={e => setSlotAt(e.target.value)}>
+                  {["Today", "Tomorrow"].map(day => {
+                    const list = slots.filter(sl => sl.day === day);
+                    return list.length ? (
+                      <optgroup key={day} label={day}>
+                        {list.map(sl => <option key={sl.at} value={sl.at}>{day} · {sl.time}</option>)}
+                      </optgroup>
+                    ) : null;
+                  })}
+                </select>
+              </label>
+            ) : <p className="form-error">No {mode} times left — try {mode === "delivery" ? "pickup" : "delivery"}.</p>)}
           </section>
         )}
 
@@ -636,6 +672,9 @@ export function MenuPage({ store, branch, navigate }) {
   if (!menu) return <div className="center-screen"><span className="spinner" /></div>;
 
   const b       = menu.branch;
+  // Closed now, but customers can order for later
+  const preorder = !b.open && !!(b.schedule?.pickup?.length || b.schedule?.delivery?.length);
+  const canOrder = b.open || preorder;
   const count   = Object.values(cart).reduce((a, q) => a + q, 0);
   const byId    = Object.fromEntries(menu.items.map(i => [i.id, i]));
   const approx  = Object.entries(cart).reduce((a, [id, q]) => a + (byId[id]?.price || 0) * q, 0);
@@ -662,7 +701,7 @@ export function MenuPage({ store, branch, navigate }) {
         </div>
 
         <div className={`status-bar ${b.open ? "open" : "closed"}`}>
-          {b.open ? <span>● Open now · till {prettyTime(b.hours.close)}</span> : <span>{b.reason}</span>}
+          {b.open ? <span>● Open now · till {prettyTime(b.hours.close)}</span> : <span>{b.reason}{preorder ? " · ⏰ You can order now for later" : ""}</span>}
           {b.minOrder > 0 && <span>Min order {rupees(b.minOrder)}</span>}
         </div>
 
@@ -696,7 +735,7 @@ export function MenuPage({ store, branch, navigate }) {
         {customer?.name && !search && (
           <section className="welcome">
             <p>👋 Welcome back, <strong>{customer.name.split(" ")[0]}</strong></p>
-            {lastOrder && b.open && (
+            {lastOrder && canOrder && (
               <button type="button" className="repeat-btn" onClick={repeatLast}>
                 <span>
                   <strong>Repeat last order</strong>
@@ -712,7 +751,7 @@ export function MenuPage({ store, branch, navigate }) {
             <h3>⭐ Your usual</h3>
             <ul className="items">
               {usualItems.map(i => (
-                <ItemRow key={i.id} item={i} qty={cart[i.id] || 0} onQty={q => setQty(i.id, q)} canOrder={b.open} />
+                <ItemRow key={i.id} item={i} qty={cart[i.id] || 0} onQty={q => setQty(i.id, q)} canOrder={canOrder} />
               ))}
             </ul>
           </section>
@@ -728,12 +767,12 @@ export function MenuPage({ store, branch, navigate }) {
             )}
             <ul className="items">
               {c.items.map(i => (
-                <ItemRow key={i.id} item={i} qty={cart[i.id] || 0} onQty={q => setQty(i.id, q)} canOrder={b.open} />
+                <ItemRow key={i.id} item={i} qty={cart[i.id] || 0} onQty={q => setQty(i.id, q)} canOrder={canOrder} />
               ))}
             </ul>
           </section>
         ))}
-        <SellerFooter store={store} />
+        <SellerFooter store={store} branch={branch} />
       </main>
 
       {count > 0 && !showCart && (

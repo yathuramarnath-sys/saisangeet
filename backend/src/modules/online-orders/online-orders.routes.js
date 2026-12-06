@@ -286,6 +286,7 @@ onlineOrdersRouter.post(
       upCallbackFired = !!getUpCreds(tenantData);
     }
 
+    require("./online-order-actions").emitUpdate(req.app.locals.io, tenantId, outletId, updated);
     res.json({ ok: true, order: updated, upCallbackFired, dynoQueued });
   })
 );
@@ -339,6 +340,7 @@ onlineOrdersRouter.post(
       upCallbackFired = !!getUpCreds(tenantData);
     }
 
+    require("./online-order-actions").emitUpdate(req.app.locals.io, tenantId, outletId, updated);
     res.json({ ok: true, order: updated, refund, upCallbackFired, dynoQueued });
   })
 );
@@ -352,38 +354,10 @@ onlineOrdersRouter.post(
     const { outletId } = req.body;
     if (!outletId) return res.status(400).json({ error: "outletId required" });
 
-    const updated = updateOnlineOrderStatus(tenantId, outletId, req.params.orderId, "food_ready", {
-      foodReadyAt: new Date().toISOString(),
-    });
-    if (!updated) return res.status(404).json({ error: "Order not found" });
-
-    // Persist (fire-and-forget)
-    updateOnlineOrderInDB(updated.id, {
-      status:      "food_ready",
-      foodReadyAt: updated.foodReadyAt,
-    }).catch(() => {});
-
-    let upCallbackFired = false;
-    let dynoQueued = false;
-
-    if (updated.platform === "Store") {
-      // Plato online-store order — no aggregator; tell the customer on WhatsApp
-      notifyStoreCustomer(tenantId, updated, "food_ready");
-    } else if (updated.source === "dyno") {
-      queueDynoOrderAction(tenantId, outletId, {
-        orderId: updated.orderId,
-        resId: updated.resId,
-        status: "food_ready",
-      });
-      dynoQueued = true;
-    } else {
-      // Notify UrbanPiper to dispatch the rider (non-blocking)
-      const tenantData = await runWithTenant(tenantId, () => getOwnerSetupData());
-      upMarkFoodReady(updated.id, tenantData).catch(() => {});
-      upCallbackFired = !!getUpCreds(tenantData);
-    }
-
-    res.json({ ok: true, order: updated, upCallbackFired, dynoQueued });
+    const { markFoodReady } = require("./online-order-actions");
+    const result = await markFoodReady(tenantId, outletId, req.params.orderId, { io: req.app.locals.io, by: req.user?.name || "POS" });
+    if (!result) return res.status(404).json({ error: "Order not found" });
+    res.json({ ok: true, ...result });
   })
 );
 
@@ -420,6 +394,7 @@ onlineOrdersRouter.post(
     }).catch(() => {});
 
     notifyStoreCustomer(tenantId, updated, status);
+    require("./online-order-actions").emitUpdate(req.app.locals.io, tenantId, outletId, updated);
     res.json({ ok: true, order: updated });
   })
 );

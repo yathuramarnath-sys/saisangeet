@@ -37,6 +37,8 @@ const OUTLET_DEFAULTS = {
   compare:    { enabled: false, platformFee: 10, packing: 0 },
   payment:    { online: false, cash: true },   // online (PhonePe) arrives in Phase 3
   autoAccept: false,
+  // "Order for later": customers pick a time today (days 0) or today/tomorrow (days 1)
+  schedule:   { enabled: false, days: 1 },
 };
 
 // ── Normalisation ─────────────────────────────────────────────────────────────
@@ -103,6 +105,10 @@ function normalizeOutletSettings(raw = {}, outlet = {}) {
       cash:   bool(raw.payment?.cash,   d.payment.cash),
     },
     autoAccept: bool(raw.autoAccept, d.autoAccept),
+    schedule: {
+      enabled: bool(raw.schedule?.enabled, d.schedule.enabled),
+      days:    Number(raw.schedule?.days) === 0 ? 0 : 1,
+    },
     // WhatsApp alerts to the owner / manager for new orders (up to 3 numbers)
     alerts: {
       phones: [...new Set((Array.isArray(raw.alerts?.phones) ? raw.alerts.phones : [])
@@ -300,6 +306,69 @@ function openState(settings, date = new Date()) {
   return { open: false, today, reason: "Not taking orders right now." };
 }
 
+// ── Order for later (scheduled orders) ───────────────────────────────────────
+
+const IST_MS  = 330 * 60000;
+const DAY_MS  = 864e5;
+const SLOT_MINS = 15;
+
+/** Minutes the kitchen (and rider) need before a slot: pickup = prep time, delivery = delivery ETA. */
+function leadMins(settings, mode) {
+  return Math.max(10, mode === "delivery" ? settings.delivery.etaMins : settings.pickup.prepMins);
+}
+
+/**
+ * Open windows of one IST calendar day, in minutes from midnight.
+ * Late-night hours (18:00–02:00) give 18:00–24:00 today and 00:00–02:00 tomorrow.
+ */
+function windowsOn(settings, dayIdx) {
+  const toM = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+  const out = [];
+  const y = hoursOn(settings, DAYS[(dayIdx + 6) % 7]);
+  if (y && y.open > y.close) out.push([0, toM(y.close)]);
+  const t = hoursOn(settings, DAYS[dayIdx]);
+  if (t) {
+    if (t.open === t.close) out.push([0, 24 * 60]);
+    else out.push([toM(t.open), t.open < t.close ? toM(t.close) : 24 * 60]);
+  }
+  return out;
+}
+
+/**
+ * Times a customer can order for (every 15 min, inside opening hours, at least
+ * lead + 30 min from now; the first slot of a window leaves lead + 15 min after opening).
+ * @returns {[{ at: ISO, day: "Today"|"Tomorrow", time: "7:30 pm", label: "Mon 7 Dec, 7:30 pm" }]}
+ */
+function scheduleSlots(settings, mode, date = new Date()) {
+  if (!settings.schedule?.enabled || settings.paused || !settings[mode]?.enabled) return [];
+  const lead     = leadMins(settings, mode);
+  const nowShift = date.getTime() + IST_MS;              // IST wall clock as a UTC timestamp
+  const today0   = Math.floor(nowShift / DAY_MS) * DAY_MS;
+  const slots = [];
+  for (let d = 0; d <= settings.schedule.days; d++) {
+    const base   = today0 + d * DAY_MS;
+    const dayIdx = new Date(base).getUTCDay();
+    const earliest = d === 0 ? (nowShift - base) / 60000 + lead + 30 : 0;
+    for (const [a, b] of windowsOn(settings, dayIdx)) {
+      const from = Math.max(a + lead + SLOT_MINS, earliest);
+      for (let m = Math.ceil(from / SLOT_MINS) * SLOT_MINS; m < b; m += SLOT_MINS) {
+        const hhmm = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+        const day  = d === 0 ? "Today" : "Tomorrow";
+        const at   = new Date(base + m * 60000 - IST_MS);
+        // "Mon 7 Dec, 1:00 pm" — stays right on the KOT and in WhatsApp messages the next day
+        const date = at.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+        slots.push({ at: at.toISOString(), day, time: pretty12h(hhmm), label: `${date}, ${pretty12h(hhmm)}` });
+      }
+    }
+  }
+  return slots;
+}
+
+/** When a scheduled order should reach the POS (slot − lead − 15 min). */
+function releaseTimeFor(settings, mode, slotIso) {
+  return new Date(new Date(slotIso).getTime() - (leadMins(settings, mode) + 15) * 60000).toISOString();
+}
+
 /**
  * What the customer store sees for a tenant — only when the store is enabled.
  * Must run inside runWithTenant(tenantId).
@@ -325,6 +394,8 @@ function getPublicStore(slug, restaurantName) {
       address:  s.address,
       location: s.location,
       phone:    s.phone,
+      // FSSAI rules: online food sellers must show the licence number (Outlets → FSSAI No., else Business Profile)
+      fssaiNo:  String(outlet.fssaiNo || profile.fssaiNo || "").trim(),
       openNow:  state.open,
       closedReason: state.open ? "" : state.reason,
       paused:   s.paused,
@@ -336,6 +407,7 @@ function getPublicStore(slug, restaurantName) {
             chargeMode: s.delivery.chargeMode, baseKm: s.delivery.baseKm, baseCharge: s.delivery.baseCharge, perKm: s.delivery.perKm }
         : { enabled: false },
       payment:  effectivePayment(s),
+      schedule: { enabled: s.schedule.enabled && !s.paused },
     }));
 
   return {
@@ -350,6 +422,7 @@ function getPublicStore(slug, restaurantName) {
     seller: {
       legalName: profile.legalName || profile.tradeName || restaurantName || "",
       gstin:     profile.gstin || "",
+      fssaiNo:   String(profile.fssaiNo || "").trim(),
       phone:     profile.phone || "",
       email:     profile.email || "",
     },
@@ -359,6 +432,8 @@ function getPublicStore(slug, restaurantName) {
 
 module.exports = {
   DAYS,
+  scheduleSlots,
+  releaseTimeFor,
   openState,
   hoursOn,
   pretty12h,

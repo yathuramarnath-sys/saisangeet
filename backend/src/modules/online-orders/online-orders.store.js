@@ -44,7 +44,8 @@ function addOnlineOrder(tenantId, outletId, raw) {
     aggregator: raw.aggregator || null,
     // Online store (Plato) orders: { mode, paymentStatus, customerPhone, branchSlug, totals, location, ... }
     meta:       raw.meta || null,
-    status:     "pending",
+    // Plato "order for later" waits as "scheduled" until it is due (store-schedule.service)
+    status:     raw.status === "scheduled" ? "scheduled" : "pending",
     receivedAt: new Date().toISOString(),
   };
 
@@ -82,6 +83,17 @@ function getOnlineOrders(tenantId, outletId, status = null) {
   return status ? list.filter(o => o.status === status) : [...list];
 }
 
+/** Every outlet's orders (optionally one status) → [{ tenantId, outletId, order }]. */
+function getAllOnlineOrders(status = null) {
+  const out = [];
+  for (const [tenantId, outlets] of store) {
+    for (const [outletId, list] of outlets) {
+      for (const order of list) if (!status || order.status === status) out.push({ tenantId, outletId, order });
+    }
+  }
+  return out;
+}
+
 /**
  * Seed the in-memory store from Postgres rows returned by loadTodayOnlineOrders().
  * Called once on startup from migrate.js after the online_orders table is ready.
@@ -98,4 +110,4 @@ function restoreOnlineOrders(dbOrders) {
   console.log(`[online-orders] restored ${dbOrders.length} orders from DB`);
 }
 
-module.exports = { addOnlineOrder, updateOnlineOrderStatus, getOnlineOrders, restoreOnlineOrders };
+module.exports = { addOnlineOrder, updateOnlineOrderStatus, getOnlineOrders, getAllOnlineOrders, restoreOnlineOrders };

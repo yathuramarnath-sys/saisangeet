@@ -53,10 +53,22 @@ function onlinePayload(form) {
 
 const to12 = (t) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`; };
 
+/** [1,2,3,4,5] → "Mon–Fri", [0,6] → "Sat, Sun", [1,3] → "Mon, Wed" */
+function daysText(days) {
+  const d = [...days].sort((a, b) => a - b);
+  if (d.join() === "0,6") return "Weekends";
+  const runs = [];
+  for (const x of d) {
+    const last = runs[runs.length - 1];
+    if (last && x === last[1] + 1) last[1] = x; else runs.push([x, x]);
+  }
+  return runs.map(([a, b]) => (b - a >= 2 ? `${DAYS[a]}–${DAYS[b]}` : a === b ? DAYS[a] : `${DAYS[a]}, ${DAYS[b]}`)).join(", ");
+}
+
 /** "Mon–Fri · 3:00 pm–6:00 pm · till 31 Dec · above ₹300" */
 function scheduleText(rule) {
   const bits = [];
-  if (rule.days?.length && rule.days.length < 7) bits.push(rule.days.map(d => DAYS[d]).join(", "));
+  if (rule.days?.length && rule.days.length < 7) bits.push(daysText(rule.days));
   if (rule.fromTime && rule.toTime) bits.push(`${to12(rule.fromTime)}–${to12(rule.toTime)}`);
   const fmt = (d) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
   if (rule.startDate && rule.endDate && rule.startDate === rule.endDate) bits.push(`only ${fmt(rule.startDate)}`);
@@ -69,12 +81,6 @@ function scheduleText(rule) {
   return bits.join(" · ");
 }
 
-const TRIGGER_LABELS = {
-  manual:       "Manual (cashier picks)",
-  visit_stamp:  "Visit Stamp (auto)",
-  birthday:     "Birthday Month (auto)",
-  first_order:  "First online order (auto)",
-};
 
 export function DiscountRulesPage() {
   const [rules,     setRules]     = useState([]);
@@ -269,7 +275,7 @@ export function DiscountRulesPage() {
         </div>
         <div className="shift-stat">
           <strong>{activeCount}</strong>
-          <span>Active in POS</span>
+          <span>Active</span>
         </div>
         <div className={`shift-stat${pausedCount > 0 ? " bad" : ""}`}>
           <strong>{pausedCount}</strong>
@@ -318,7 +324,7 @@ export function DiscountRulesPage() {
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 24, padding: "0 24px 40px", alignItems: "start" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(360px, 440px) 1fr", gap: 24, padding: "0 24px 40px", alignItems: "start" }}>
 
         {/* ── Create / Edit form ── */}
         <div>
@@ -350,113 +356,8 @@ export function DiscountRulesPage() {
                 </button>
               )}
             </div>
-            <form className="simple-form" style={{ padding: "16px" }} onSubmit={isEditing ? handleUpdate : handleCreate}>
-              <label>
-                Rule name
-                <input
-                  type="text"
-                  value={form.name}
-                  onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
-                  placeholder="e.g. Staff Discount, Regular Customer 10%"
-                  required
-                />
-              </label>
-
-              {/* Trigger type */}
-              <label>
-                How it triggers
-                <select
-                  value={form.triggerType}
-                  onChange={e => setForm(p => ({ ...p, triggerType: e.target.value }))}
-                >
-                  <option value="manual">Manual — cashier picks it at checkout</option>
-                  <option value="visit_stamp">Visit Stamp — auto-apply on every Nth visit</option>
-                  <option value="birthday">Birthday Month — auto-apply in customer's birth month</option>
-                  <option value="first_order">First online order — once per mobile number</option>
-                </select>
-              </label>
-
-              {form.triggerType === "visit_stamp" && (
-                <label>
-                  Apply on every N visits
-                  <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={form.visitStampEvery}
-                    onChange={e => setForm(p => ({ ...p, visitStampEvery: e.target.value }))}
-                    placeholder="e.g. 5"
-                    required
-                  />
-                  <span style={{ fontSize: 11, color: "#6b7280", marginTop: 2, display: "block" }}>
-                    Discount auto-applies when the customer's total visits is a multiple of this number.
-                  </span>
-                </label>
-              )}
-
-              {form.triggerType === "first_order" && (
-                <div style={{ padding: "8px 12px", background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: 8, fontSize: 12, color: "#065f46" }}>
-                  Website & WhatsApp only. Applies automatically on a customer's first online order with you (any branch), once per mobile number.
-                </div>
-              )}
-
-              {form.triggerType === "birthday" && (
-                <div style={{ padding: "8px 12px", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 8, fontSize: 12, color: "#1e40af" }}>
-                  💡 Discount auto-applies when the customer's birthday month is saved in their profile and matches the current month.
-                </div>
-              )}
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <label>
-                  Discount type
-                  <select
-                    value={form.discountType}
-                    onChange={e => setForm(p => ({ ...p, discountType: e.target.value }))}
-                  >
-                    <option value="percentage">Percentage (%)</option>
-                    <option value="flat">Flat Amount (₹)</option>
-                  </select>
-                </label>
-                <label>
-                  Value
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.value}
-                    onChange={e => setForm(p => ({ ...p, value: e.target.value }))}
-                    placeholder={form.discountType === "percentage" ? "e.g. 10" : "e.g. 50"}
-                    required
-                  />
-                </label>
-              </div>
-
-              {/* Branch selector */}
-              <label>
-                Branch
-                <select
-                  value={form.outletScope}
-                  onChange={e => setForm(p => ({ ...p, outletScope: e.target.value }))}
-                >
-                  <option value="All Outlets">All Branches</option>
-                  {outlets.map(o => (
-                    <option key={o} value={o}>{o}</option>
-                  ))}
-                </select>
-              </label>
-
-              <OnlineSection form={form} setForm={setForm} categories={categories} />
-
-              <label>
-                Notes <span style={{ color: "#9ca3af", fontWeight: 400 }}>(optional)</span>
-                <input
-                  type="text"
-                  value={form.notes}
-                  onChange={e => setForm(p => ({ ...p, notes: e.target.value }))}
-                  placeholder="e.g. Only for staff members"
-                />
-              </label>
-
+            <form className="simple-form dr-form" onSubmit={isEditing ? handleUpdate : handleCreate}>
+              <DiscountForm form={form} setForm={setForm} outlets={outlets} categories={categories} />
               <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
                 <button type="submit" className="btn-primary" disabled={saving} style={{ flex: 1 }}>
                   {saving ? "Saving…" : isEditing ? "Save Changes" : "Add Rule"}
@@ -477,21 +378,15 @@ export function DiscountRulesPage() {
 
           {/* How it works */}
           {!isEditing && (
-            <div style={{
-              marginTop: 12,
-              padding: "12px 16px",
-              background: "#eff6ff",
-              border: "1px solid #bfdbfe",
-              borderRadius: 10,
-              fontSize: 13,
-              color: "#1e40af",
-              lineHeight: 1.6,
-            }}>
-              <strong>💡 How it works</strong><br />
-              Active <strong>Manual</strong> rules appear as buttons in the POS cashier screen — cashier picks manually.<br />
-              <strong>Visit Stamp</strong> rules auto-apply when a customer reaches their Nth visit (phone must be saved).<br />
-              <strong>Birthday Month</strong> rules auto-apply when the customer's birth month matches today.<br />
-              Branch-specific rules only appear in that branch's POS.
+            <div className="dr-how">
+              <strong>💡 How discounts work</strong>
+              <ul>
+                <li><b>Online offers</b> apply by themselves on website &amp; WhatsApp orders when the day, time and minimum order match. The customer sees the offer on the menu and the saving in the bill. One offer per order — the biggest saving wins.</li>
+                <li>The discount travels with the order to the POS, so the printed bill matches what the customer paid.</li>
+                <li><b>Cashier discounts</b> show as buttons on the POS bill screen — the cashier taps one. They never apply on their own.</li>
+                <li><b>Visit reward</b> and <b>Birthday</b> apply on the POS by themselves when the customer's phone is saved on the bill.</li>
+                <li>Pause a rule any time — it stops at once everywhere.</li>
+              </ul>
             </div>
           )}
         </div>
@@ -549,18 +444,7 @@ export function DiscountRulesPage() {
                         }}>
                           {fmtRule(rule)}
                         </span>
-                        {rule.triggerType && rule.triggerType !== "manual" && (
-                          <span style={{
-                            padding: "2px 10px",
-                            borderRadius: 20,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            background: rule.triggerType === "birthday" ? "#fce7f3" : "#dbeafe",
-                            color: rule.triggerType === "birthday" ? "#9d174d" : "#1e40af",
-                          }}>
-                            {rule.triggerType === "birthday" ? "🎂 Birthday" : rule.triggerType === "first_order" ? "👋 First online order" : `🎯 Every ${rule.visitStampEvery || 5}th visit`}
-                          </span>
-                        )}
+                        <span className="dr-kind-badge">{ruleKind(rule).icon} {ruleKind(rule).title}{rule.triggerType === "visit_stamp" ? ` · every ${rule.visitStampEvery || 5}th visit` : ""}</span>
                         <span style={{
                           padding: "2px 10px",
                           borderRadius: 20,
@@ -571,11 +455,6 @@ export function DiscountRulesPage() {
                         }}>
                           🏪 {isAllOutlets ? "All Branches" : rule.outletScope}
                         </span>
-                        {rule.channels?.online && (
-                          <span style={{ padding: "2px 10px", borderRadius: 20, fontSize: 12, fontWeight: 600, background: "#ecfdf5", color: "#065f46" }}>
-                            🌐 {rule.channels.pos === false ? "Website & WhatsApp only" : "POS + Website & WhatsApp"}
-                          </span>
-                        )}
                         {isBeingEdited && (
                           <span style={{
                             padding: "2px 10px",
@@ -633,89 +512,200 @@ export function DiscountRulesPage() {
   );
 }
 
-// ── Website & WhatsApp ordering options ──────────────────────────────────────
+// ── The add / edit form ─────────────────────────────────────────────────────
 
-const chip = (on) => ({
-  padding: "4px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer",
-  border: `1.5px solid ${on ? "#059669" : "#d1d5db"}`, background: on ? "#059669" : "#fff", color: on ? "#fff" : "#374151",
-});
+/** What kind of discount — decides where it applies and how it switches on. */
+const KINDS = [
+  { id: "online",      icon: "🌐", title: "Online offer",     sub: "Website & WhatsApp. Applies automatically.",       triggerType: "manual",      pos: false, online: true },
+  { id: "pos",         icon: "🧾", title: "Cashier discount", sub: "POS bill. Cashier taps it when needed.",           triggerType: "manual",      pos: true,  online: false },
+  { id: "both",        icon: "🔁", title: "POS + online",     sub: "Cashier taps it on POS; automatic online.",        triggerType: "manual",      pos: true,  online: true },
+  { id: "first_order", icon: "👋", title: "Welcome offer",    sub: "First online order, once per mobile number.",      triggerType: "first_order", pos: false, online: true },
+  { id: "visit_stamp", icon: "🎯", title: "Visit reward",     sub: "POS. Automatic on every Nth visit.",               triggerType: "visit_stamp", pos: true,  online: false },
+  { id: "birthday",    icon: "🎂", title: "Birthday month",   sub: "POS. Automatic in the customer's birth month.",    triggerType: "birthday",    pos: true,  online: false },
+];
 
-function OnlineSection({ form, setForm, categories }) {
-  const set = (patch) => setForm(p => ({ ...p, ...patch }));
-  const firstOrder = form.triggerType === "first_order";
-  const posOnlyTrigger = form.triggerType === "visit_stamp" || form.triggerType === "birthday";
-  const online = firstOrder || form.online;
+function kindOf(form) {
+  if (["first_order", "visit_stamp", "birthday"].includes(form.triggerType)) return form.triggerType;
+  if (form.pos && form.online) return "both";
+  return form.online ? "online" : "pos";
+}
+
+/** Kind of an existing rule (for the list). */
+function ruleKind(rule) {
+  return KINDS.find(k => k.id === kindOf({
+    triggerType: rule.triggerType || "manual",
+    pos: rule.channels ? rule.channels.pos !== false : true,
+    online: rule.channels?.online === true,
+  })) || KINDS[1];
+}
+
+const NAME_HINT = {
+  online: "e.g. Happy Hours 15%", pos: "e.g. Staff Discount", both: "e.g. Weekend Special",
+  first_order: "e.g. Welcome ₹50 off", visit_stamp: "e.g. 5th Visit Free Coffee", birthday: "e.g. Birthday 20% off",
+};
+
+const hmNow = (mins = 0) => new Date(Date.now() + mins * 60000)
+  .toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** Quick "when is it live" choices for online offers. */
+const PRESETS = [
+  { id: "always",  label: "Always",                 set: () => ({ days: [], fromTime: "", toTime: "", startDate: "", endDate: "" }) },
+  { id: "happy",   label: "Happy hours · Mon–Fri 3–6 pm", set: () => ({ days: [1, 2, 3, 4, 5], fromTime: "15:00", toTime: "18:00", startDate: "", endDate: "" }) },
+  { id: "weekend", label: "Weekends",               set: () => ({ days: [0, 6], fromTime: "", toTime: "", startDate: "", endDate: "" }) },
+  { id: "today",   label: "Today only",             set: () => ({ days: [], fromTime: "", toTime: "", startDate: todayIst(), endDate: todayIst() }) },
+  { id: "hour",    label: "Last-minute · next 1 hour", set: () => ({ days: [], fromTime: hmNow(), toTime: hmNow(60), startDate: todayIst(), endDate: todayIst() }) },
+];
+
+/** What the customer reads on the menu banner, e.g. "15% off Snacks · above ₹300 · up to ₹100". */
+function customerText(form, categories) {
+  const v = Number(form.value) || 0;
+  if (!v) return "";
+  const what = form.discountType === "flat" ? `₹${v} off` : `${v}% off`;
+  const cats = categories.filter(c => form.categoryIds.includes(c.id)).map(c => c.name);
+  const parts = [cats.length ? `${what} ${cats.slice(0, 3).join(", ")}${cats.length > 3 ? "…" : ""}` : what];
+  if (Number(form.minOrder) > 0) parts.push(`above ₹${Number(form.minOrder)}`);
+  if (form.discountType !== "flat" && Number(form.maxDiscount) > 0) parts.push(`up to ₹${Number(form.maxDiscount)}`);
+  return parts.join(" · ");
+}
+
+function Step({ n, title, hint, children }) {
+  return (
+    <section className="dr-step">
+      <h4><span>{n}</span>{title}</h4>
+      {hint && <p className="dr-hint">{hint}</p>}
+      {children}
+    </section>
+  );
+}
+
+function DiscountForm({ form, setForm, outlets, categories }) {
+  const set    = (patch) => setForm(p => ({ ...p, ...patch }));
+  const kind   = kindOf(form);
+  const online = form.online || kind === "first_order";
   const toggle = (key, v) => set({ [key]: form[key].includes(v) ? form[key].filter(x => x !== v) : [...form[key], v] });
+  const chooseKind = (k) => set({ triggerType: k.triggerType, pos: k.pos, online: k.online });
+
+  const schedule = scheduleText({ ...form, minOrder: 0, maxDiscount: 0 });
+  const preset = PRESETS.find(pr => {
+    const want = pr.set();
+    return pr.id !== "hour" && pr.id !== "today"
+      ? JSON.stringify(want.days) === JSON.stringify(form.days) && want.fromTime === form.fromTime && want.toTime === form.toTime && !form.startDate && !form.endDate
+      : false;
+  })?.id;
+  const offerText = customerText(form, categories);
+  const branch = form.outletScope === "All Outlets" ? "all branches" : form.outletScope;
 
   return (
-    <div style={{ border: "1.5px solid #a7f3d0", background: "#f0fdf4", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-      <strong style={{ fontSize: 13, color: "#065f46" }}>Where it applies</strong>
-      {firstOrder ? (
-        <span style={{ fontSize: 12, color: "#065f46" }}>Website & WhatsApp orders</span>
-      ) : (
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 13 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, flexDirection: "row", whiteSpace: "nowrap" }}>
-            <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={form.pos} onChange={e => set({ pos: e.target.checked })} /> POS billing (cashier)
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, flexDirection: "row", whiteSpace: "nowrap", opacity: posOnlyTrigger ? 0.5 : 1 }}>
-            <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={form.online && !posOnlyTrigger} disabled={posOnlyTrigger}
-              onChange={e => set({ online: e.target.checked })} /> Website & WhatsApp orders
+    <>
+      <Step n={1} title="What kind of discount?">
+        <div className="dr-kinds" role="radiogroup">
+          {KINDS.map(k => (
+            <button type="button" key={k.id} role="radio" aria-checked={kind === k.id}
+              className={`dr-kind${kind === k.id ? " on" : ""}`} onClick={() => chooseKind(k)}>
+              <span className="dr-kind-icon">{k.icon}</span>
+              <strong>{k.title}</strong>
+              <small>{k.sub}</small>
+            </button>
+          ))}
+        </div>
+      </Step>
+
+      <Step n={2} title="How much?">
+        <div className="dr-row">
+          <div className="dr-seg" role="tablist">
+            <button type="button" className={form.discountType === "percentage" ? "on" : ""} onClick={() => set({ discountType: "percentage" })}>% off</button>
+            <button type="button" className={form.discountType === "flat" ? "on" : ""} onClick={() => set({ discountType: "flat" })}>₹ off</button>
+          </div>
+          <label className="dr-money">
+            <span>{form.discountType === "flat" ? "₹" : "%"}</span>
+            <input type="number" min="0" step="0.01" required value={form.value}
+              onChange={e => set({ value: e.target.value })} placeholder={form.discountType === "flat" ? "50" : "10"} aria-label="Discount value" />
           </label>
         </div>
-      )}
-      {posOnlyTrigger && <span style={{ fontSize: 11, color: "#6b7280" }}>Visit stamp and birthday rules work on the POS only.</span>}
-
-      {online && !posOnlyTrigger && (
-        <>
-          <span style={{ fontSize: 12, color: "#065f46" }}>
-            Applies automatically on the website and WhatsApp when the conditions below match. One offer per order — the customer gets the biggest saving.
-          </span>
-
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Days <span style={{ fontWeight: 400, color: "#6b7280" }}>(none selected = every day)</span></div>
-            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-              {DAYS.map((d, i) => (
-                <button type="button" key={d} style={chip(form.days.includes(i))} onClick={() => toggle("days", i)}>{d}</button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <label>From time <input type="time" value={form.fromTime} onChange={e => set({ fromTime: e.target.value })} /></label>
-            <label>To time <input type="time" value={form.toTime} onChange={e => set({ toTime: e.target.value })} /></label>
-            <label>Start date <input type="date" value={form.startDate} onChange={e => set({ startDate: e.target.value })} /></label>
-            <label>End date <input type="date" value={form.endDate} min={form.startDate || undefined} onChange={e => set({ endDate: e.target.value })} /></label>
-          </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button type="button" style={chip(false)} onClick={() => set({ days: [1, 2, 3, 4, 5], fromTime: "15:00", toTime: "18:00", startDate: "", endDate: "" })}>Happy hours: Mon–Fri 3–6 pm</button>
-            <button type="button" style={chip(false)} onClick={() => {
-              const now = new Date();
-              const end = new Date(now.getTime() + 60 * 60000);
-              const hm = (d) => d.toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
-              set({ days: [], startDate: todayIst(), endDate: todayIst(), fromTime: hm(now), toTime: hm(end) });
-            }}>Last-minute deal: next 1 hour</button>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <label>Minimum order ₹ <input type="number" min="0" value={form.minOrder} onChange={e => set({ minOrder: e.target.value })} placeholder="No minimum" /></label>
+        {online && (
+          <div className="dr-grid2">
+            <label>Minimum order ₹<input type="number" min="0" value={form.minOrder} onChange={e => set({ minOrder: e.target.value })} placeholder="No minimum" /></label>
             {form.discountType === "percentage" && (
-              <label>Max discount ₹ <input type="number" min="0" value={form.maxDiscount} onChange={e => set({ maxDiscount: e.target.value })} placeholder="No limit" /></label>
+              <label>Max discount ₹<input type="number" min="0" value={form.maxDiscount} onChange={e => set({ maxDiscount: e.target.value })} placeholder="No limit" /></label>
             )}
           </div>
+        )}
+        {kind === "visit_stamp" && (
+          <label>Every how many visits?
+            <input type="number" min="1" max="100" required value={form.visitStampEvery}
+              onChange={e => set({ visitStampEvery: e.target.value })} placeholder="5" />
+          </label>
+        )}
+      </Step>
 
-          {categories.length > 0 && (
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Applies to</div>
-              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                <button type="button" style={chip(form.categoryIds.length === 0)} onClick={() => set({ categoryIds: [] })}>Whole order</button>
-                {categories.map(c => (
-                  <button type="button" key={c.id} style={chip(form.categoryIds.includes(c.id))} onClick={() => toggle("categoryIds", c.id)}>{c.name}</button>
-                ))}
-              </div>
+      {online && (
+        <Step n={3} title="When is it live?" hint={kind === "both" ? "These times apply to online orders. On the POS the cashier decides." : "Leave everything empty to keep it live all the time."}>
+          <div className="dr-chips">
+            {PRESETS.map(pr => (
+              <button type="button" key={pr.id} className={`dr-chip${preset === pr.id ? " on" : ""}`} onClick={() => set(pr.set())}>{pr.label}</button>
+            ))}
+          </div>
+          <div className="dr-sub">Days <em>(none = every day)</em></div>
+          <div className="dr-chips">
+            {DAYS.map((d, i) => (
+              <button type="button" key={d} className={`dr-chip day${form.days.includes(i) ? " on" : ""}`} onClick={() => toggle("days", i)}>{d}</button>
+            ))}
+          </div>
+          <div className="dr-grid2">
+            <label>From time<input type="time" value={form.fromTime} onChange={e => set({ fromTime: e.target.value })} /></label>
+            <label>To time<input type="time" value={form.toTime} onChange={e => set({ toTime: e.target.value })} /></label>
+            <label>Start date<input type="date" value={form.startDate} onChange={e => set({ startDate: e.target.value })} /></label>
+            <label>End date<input type="date" value={form.endDate} min={form.startDate || undefined} onChange={e => set({ endDate: e.target.value })} /></label>
+          </div>
+        </Step>
+      )}
+
+      {online && categories.length > 0 && (
+        <Step n={4} title="On which items?">
+          <div className="dr-chips">
+            <button type="button" className={`dr-chip${form.categoryIds.length === 0 ? " on" : ""}`} onClick={() => set({ categoryIds: [] })}>Whole order</button>
+            {categories.map(c => (
+              <button type="button" key={c.id} className={`dr-chip${form.categoryIds.includes(c.id) ? " on" : ""}`} onClick={() => toggle("categoryIds", c.id)}>{c.name}</button>
+            ))}
+          </div>
+        </Step>
+      )}
+
+      <Step n={online ? (categories.length ? 5 : 4) : 3} title="Name & branch">
+        <label>Name<span className="dr-hint-inline">{online ? "Customers see this name" : "Cashier sees this name"}</span>
+          <input type="text" required value={form.name} onChange={e => set({ name: e.target.value })} placeholder={NAME_HINT[kind]} />
+        </label>
+        <label>Branch
+          <select value={form.outletScope} onChange={e => set({ outletScope: e.target.value })}>
+            <option value="All Outlets">All branches</option>
+            {outlets.map(o => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </label>
+        <label>Note for staff <span className="dr-hint-inline">(optional)</span>
+          <input type="text" value={form.notes} onChange={e => set({ notes: e.target.value })} placeholder="e.g. Only for staff members" />
+        </label>
+      </Step>
+
+      {/* Plain-language summary before saving */}
+      {Number(form.value) > 0 && (
+        <div className="dr-preview">
+          {online && offerText && (
+            <div className="dr-banner">
+              <small>Customers see on the menu</small>
+              <strong>🏷️ {form.name || "Your offer"} · {offerText}</strong>
+              {schedule && <span>🕒 {schedule}</span>}
             </div>
           )}
-        </>
+          <p>
+            {kind === "online" && <>Applies <b>automatically</b> to website &amp; WhatsApp orders at {branch}{schedule ? ` (${schedule})` : ""}. Not shown on the POS.</>}
+            {kind === "both" && <>Applies <b>automatically</b> online{schedule ? ` (${schedule})` : ""}, and shows as a button on the POS for the cashier at {branch}.</>}
+            {kind === "pos" && <>Shows as a button on the POS bill at {branch}. The cashier taps it — it never applies by itself.</>}
+            {kind === "first_order" && <>Applies <b>automatically</b> to a customer's first website / WhatsApp order with you, once per mobile number. Guests are asked to log in to get it.</>}
+            {kind === "visit_stamp" && <>Applies <b>automatically</b> on the POS on every {Number(form.visitStampEvery) || 5}th visit (customer's phone must be on the bill).</>}
+            {kind === "birthday" && <>Applies <b>automatically</b> on the POS during the customer's birthday month (birthday saved in their profile).</>}
+          </p>
+        </div>
       )}
-    </div>
+    </>
   );
 }

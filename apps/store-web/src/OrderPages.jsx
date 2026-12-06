@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, session, rupees, save, directionsUrl } from "./api";
 import { LoginBox } from "./MenuPage";
 
-const ACTIVE = new Set(["pending", "accepted", "preparing", "food_ready", "ready", "dispatched"]);
+const ACTIVE = new Set(["scheduled", "pending", "accepted", "preparing", "food_ready", "ready", "dispatched"]);
 
 function steps(order) {
   const delivery = order.mode === "delivery";
@@ -37,6 +37,22 @@ function TopBar({ title, onBack }) {
 export function TrackPage({ store, orderId, navigate }) {
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
+  const [cancelling, setCancelling] = useState(false);   // false | "ask" | "busy"
+  const [cancelError, setCancelError] = useState("");
+
+  async function cancelOrder() {
+    setCancelling("busy");
+    setCancelError("");
+    try {
+      const r = await api.cancelOrder(store.slug, orderId);
+      setOrder(r.order);
+      setCancelling(false);
+    } catch (err) {
+      setCancelError(err.message || "Could not cancel. Please call the restaurant.");
+      setCancelling(false);
+      api.order(store.slug, orderId).then(setOrder).catch(() => {});
+    }
+  }
 
   useEffect(() => {
     if (!session.token) { setError("Please log in on this phone to see this order."); return; }
@@ -82,11 +98,12 @@ export function TrackPage({ store, orderId, navigate }) {
       <div className="sheet-body">
         <section className={`card track-hero${rejected ? " bad" : ""}`}>
           <div className="track-icon">
-            {rejected ? "❌" : order.status === "pending" ? "⏳" : order.status === "dispatched" ? "🛵"
+            {rejected ? "❌" : order.status === "scheduled" ? "⏰" : order.status === "pending" ? "⏳" : order.status === "dispatched" ? "🛵"
               : order.status === "completed" ? "✅" : order.status === "food_ready" ? "🛍️" : "👨‍🍳"}
           </div>
           <h2>{order.statusLabel}</h2>
-          {rejected && order.rejectReason && <p className="muted">Reason: {order.rejectReason}</p>}
+          {order.status === "rejected" && order.rejectReason && <p className="muted">Reason: {order.rejectReason}</p>}
+          {order.status === "cancelled" && order.cancelledBy === "customer" && <p className="muted">You cancelled this order.</p>}
           {rejected && order.paid && (
             <p className="refund-note">
               {order.refunded
@@ -94,8 +111,28 @@ export function TrackPage({ store, orderId, navigate }) {
                 : "Your payment will be refunded in full."}
             </p>
           )}
+          {order.scheduledLabel && !rejected && (
+            <p className="track-when">⏰ {order.mode === "delivery" ? "Delivery at" : "Ready at"} {order.scheduledLabel}</p>
+          )}
+          {order.status === "scheduled" && <p className="muted">The restaurant gets your order shortly before that time.</p>}
           {order.status === "pending" && <p className="muted">The restaurant will confirm your order shortly.</p>}
-          {!rejected && ACTIVE.has(order.status) && order.status !== "pending" &&
+          {order.canCancel && cancelling !== "ask" && (
+            <button type="button" className="btn btn-outline btn-cancel" disabled={cancelling === "busy"}
+              onClick={() => setCancelling("ask")}>
+              {cancelling === "busy" ? "Cancelling…" : "Cancel order"}
+            </button>
+          )}
+          {order.canCancel && cancelling === "ask" && (
+            <div className="cancel-ask">
+              <p>Cancel order #{order.orderNo}?{order.paid ? " Your payment will be refunded in full." : ""}</p>
+              <div className="cancel-ask-btns">
+                <button type="button" className="btn btn-outline" onClick={() => setCancelling(false)}>Keep order</button>
+                <button type="button" className="btn btn-danger" onClick={cancelOrder}>Yes, cancel</button>
+              </div>
+            </div>
+          )}
+          {cancelError && <p className="form-error">{cancelError}</p>}
+          {!rejected && !order.scheduledLabel && ACTIVE.has(order.status) && order.status !== "pending" &&
             !(order.mode === "pickup" && order.status === "food_ready") && order.etaMins && (
             <p className="muted">
               {order.mode === "delivery" ? "Arriving" : "Ready"} in about {order.etaMins} min
