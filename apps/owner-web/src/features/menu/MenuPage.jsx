@@ -188,6 +188,8 @@ export function MenuPage() {
   const [editingCategorySelectedAreas, setEditingCategorySelectedAreas] = useState([]);
   const [editingCategoryOutletName, setEditingCategoryOutletName] = useState("");
   const [editingCategoryOnline, setEditingCategoryOnline] = useState(false);
+  // Plato's own website / WhatsApp ordering — on unless the owner turns it off
+  const [editingCategoryOnStore, setEditingCategoryOnStore] = useState(true);
   const [itemDraft, setItemDraft] = useState({ categoryName: "", station: "" });
   const [editingItemId, setEditingItemId] = useState("");
   const [editDraft, setEditDraft] = useState(null);
@@ -630,6 +632,7 @@ export function MenuPage() {
     // header this edit was opened from (that's the field dynoapis.routes.js checks).
     const onlineTag = (category.areaAvailability || []).find((e) => e.area === "Online");
     setEditingCategoryOnline(!!(onlineTag && onlineTag.enabled));
+    setEditingCategoryOnStore(category.onStore !== false);
     setSaveError("");
     setSaveMessage("");
   }
@@ -642,6 +645,7 @@ export function MenuPage() {
     setEditingCategorySelectedAreas([]);
     setEditingCategoryOutletName("");
     setEditingCategoryOnline(false);
+    setEditingCategoryOnStore(true);
   }
 
   async function handleSaveCategoryEdit(category) {
@@ -662,6 +666,7 @@ export function MenuPage() {
         name: editingCategoryName.trim(),
         availableFrom: editingCategoryAvailableFrom,
         availableTo: editingCategoryAvailableTo,
+        onStore: editingCategoryOnStore,
       };
       if (editingCategoryOutletName) {
         payload.areaByOutlet = {
@@ -2145,6 +2150,11 @@ export function MenuPage() {
                         onChange={(e) => setEditingCategoryOnline(e.target.checked)} />
                       List on Swiggy/Zomato
                     </label>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#374151" }}>
+                      <input type="checkbox" checked={editingCategoryOnStore}
+                        onChange={(e) => setEditingCategoryOnStore(e.target.checked)} />
+                      List on website / WhatsApp ordering
+                    </label>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button type="button" className="primary-btn" style={{ padding: "4px 12px", fontSize: 12 }}
                         onClick={() => handleSaveCategoryEdit(category)}>
@@ -2174,6 +2184,14 @@ export function MenuPage() {
                           background: "#fef3c7", color: "#92400e", marginLeft: 8,
                         }} title="Visible on Swiggy/Zomato">
                           🛵 Online
+                        </span>
+                      )}
+                      {category.onStore === false && (
+                        <span style={{
+                          fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 10,
+                          background: "#f3f4f6", color: "#6b7280", marginLeft: 8,
+                        }} title="Hidden from your website and WhatsApp ordering">
+                          Not on website
                         </span>
                       )}
                       {availableAreas.length > 1 && (() => {

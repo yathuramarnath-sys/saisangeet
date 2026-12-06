@@ -565,7 +565,7 @@ function Section({ id, title, hint, children }) {
   );
 }
 
-function BranchEditor({ outlet, s, url, clash, paymentsReady, onChange }) {
+function BranchEditor({ outlet, s, url, waUrl, clash, paymentsReady, onChange }) {
   const set   = (patch) => onChange({ ...s, ...patch });
   const setIn = (key, patch) => onChange({ ...s, [key]: { ...s[key], ...patch } });
 
@@ -588,6 +588,17 @@ function BranchEditor({ outlet, s, url, clash, paymentsReady, onChange }) {
           <CopyLink url={url} />
           <QrDownload url={url} fileName={s.slug} />
         </div>
+        {waUrl && (
+          <div className="os-wa-order">
+            <h4>Order on WhatsApp — this branch</h4>
+            <p className="os-muted">
+              Scan → WhatsApp opens with “Hi” for <strong>{outlet.name}</strong> → customer taps Send → gets this
+              branch's menu back, already logged in. Order updates go to the same WhatsApp number.
+            </p>
+            <CopyLink url={waUrl} />
+            <QrDownload url={waUrl} fileName={`${s.slug}-whatsapp`} />
+          </div>
+        )}
       </Section>
 
       <Section id="bx-status" title="Taking orders">
@@ -675,7 +686,7 @@ function BranchEditor({ outlet, s, url, clash, paymentsReady, onChange }) {
 }
 
 /** Right-side panel: one branch at a time, its own Save, page stays where it is. */
-function BranchDrawer({ outlet, s, status, url, clash, paymentsReady, dirty, saving, onChange, onSave, onClose, focus }) {
+function BranchDrawer({ outlet, s, status, url, waUrl, clash, paymentsReady, dirty, saving, onChange, onSave, onClose, focus }) {
   const bodyRef = useRef(null);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -712,7 +723,7 @@ function BranchDrawer({ outlet, s, status, url, clash, paymentsReady, dirty, sav
           ))}
         </nav>
         <div className="os-drawer-body" ref={bodyRef}>
-          <BranchEditor outlet={outlet} s={s} url={url} clash={clash} paymentsReady={paymentsReady} onChange={onChange} />
+          <BranchEditor outlet={outlet} s={s} url={url} waUrl={waUrl} clash={clash} paymentsReady={paymentsReady} onChange={onChange} />
         </div>
         <footer className="os-drawer-foot">
           <span className="os-drawer-msg">{clash ? <span className="os-err-text">Fix the branch link first</span> : dirty ? "Unsaved changes" : "All changes saved"}</span>
@@ -1165,6 +1176,7 @@ export function OnlineStorePage() {
           s={draft.outlets[panelOutlet.id]}
           status={overview.branchStatus?.[panelOutlet.id]}
           url={branchUrl(panelOutlet.id)}
+          waUrl={overview.branchWhatsAppLinks?.[panelOutlet.id]}
           clash={clashes[panelOutlet.id]}
           paymentsReady={!!overview.payments?.ready}
           dirty={dirty}

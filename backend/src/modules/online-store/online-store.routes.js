@@ -48,8 +48,8 @@ const { countStoreCustomers } = require("../../db/store-customers.repository");
 const domains = require("./domains.service");
 const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
-const { sendOtp, verifyOtp, requireCustomer, redeemLinkToken } = require("./store-auth.service");
-const { handleInbound } = require("./store-chat.service");
+const { sendOtp, verifyOtp, requireCustomer, redeemLinkToken, startWhatsAppLogin, pollWhatsAppLogin } = require("./store-auth.service");
+const { handleInbound, storeBaseUrl } = require("./store-chat.service");
 const {
   getBranchMenu,
   quoteCart,
@@ -57,7 +57,7 @@ const {
   getCustomerOrder,
   listCustomerOrders,
 } = require("./store-orders.service");
-const { storeOtpLimiter, storeOrderLimiter } = require("../../middleware/rate-limit");
+const { storeOtpLimiter, storeOrderLimiter, generalLimiter } = require("../../middleware/rate-limit");
 const { getCustomerProfile, updateCustomerProfile } = require("./store-customers.service");
 const { prepareOrder, sellableItemCount } = require("./store-orders.service");
 const payments = require("./store-payments.service");
@@ -190,6 +190,11 @@ async function buildOverview(tenantId) {
       ? `https://wa.me/${env.platoWhatsAppNumber}?text=${encodeURIComponent(
           `Hi! I'd like to order from ${getOwnerSetupData().businessProfile?.tradeName || subdomain} (${subdomain})`)}`
       : null,   // false → links work once DNS is set up by Plato
+    // Per-branch: same chat, but the reply opens that branch's menu directly
+    branchWhatsAppLinks: env.platoWhatsAppNumber && subdomain
+      ? Object.fromEntries(outlets.map(o => [o.id, `https://wa.me/${env.platoWhatsAppNumber}?text=${encodeURIComponent(
+          `Hi! I'd like to order from ${profile.tradeName || subdomain} - ${o.name} (${subdomain}/${settings.outlets[o.id]?.slug || ""})`)}`]))
+      : {},
     payments: {
       ready:         onlinePaymentsReady(),
       linkedAccount: getOwnerSetupData().onlineStore?.payments?.linkedAccount || null,
@@ -442,6 +447,32 @@ const withStore = asyncHandler(async (req, res, next) => {
   req.storeTenant = found;
   next();
 });
+
+// "Continue with WhatsApp" — start: code + poll key + wa.me link for this store/branch
+storePublicRouter.post("/:slug/login/whatsapp", storeOtpLimiter, withStore, asyncHandler(async (req, res) => {
+  const { tenantId, slug, restaurantName } = req.storeTenant;
+  const store = await runWithTenant(tenantId, () => getPublicStore(slug, restaurantName));
+  if (!store) return res.status(404).json({ message: "This restaurant is not taking online orders right now." });
+  const branch = store.branches.find(b => b.slug === String(req.body?.branch || ""));
+  const base = await storeBaseUrl(tenantId, slug);
+  try {
+    res.json(startWhatsAppLogin({
+      tenantId, slug, storeName: store.name || restaurantName || slug,
+      branch: branch?.slug || "", returnUrl: branch ? `${base}/${branch.slug}` : base,
+    }));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
+
+// …and the store page asks every few seconds whether the WhatsApp message arrived
+storePublicRouter.post("/login/whatsapp/poll", generalLimiter, asyncHandler(async (req, res) => {
+  try {
+    res.json(pollWhatsAppLogin(req.body?.code, req.body?.key));
+  } catch (err) {
+    badRequest(res, err);
+  }
+}));
 
 storePublicRouter.get("/:slug/orders/:id", requireCustomer, withStore, asyncHandler(async (req, res) => {
   const { tenantId } = req.storeTenant;

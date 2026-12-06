@@ -163,7 +163,7 @@ export function HistoryPage({ store, navigate }) {
         {!loggedIn && (
           <section className="card">
             <h3>Log in to see your orders</h3>
-            <LoginBox onDone={() => setLoggedIn(true)} />
+            <LoginBox onDone={() => setLoggedIn(true)} slug={store.slug} />
           </section>
         )}
         {error && <p className="form-error">{error}</p>}

@@ -76,6 +76,11 @@ function isVisible(item) {
   return item.isActive !== false && !HIDDEN_STATUSES.has(String(item.status || "").toLowerCase());
 }
 
+/** Owner can hide a whole category from website / WhatsApp ordering (Menu → category → "List on website"). */
+function onStore(category) {
+  return category?.onStore !== false;
+}
+
 /** Shape one menu item for customers. */
 function toStoreItem(item, category, hhmm) {
   const soldOut   = String(item.salesAvailability || "").toLowerCase() === "sold out";
@@ -111,7 +116,7 @@ async function getBranchMenu(branchSlug) {
   const categories = data.menu?.categories || [];
   const catById    = Object.fromEntries(categories.map(c => [c.id, c]));
   const items      = (await fetchMenuItems(outlet.id))
-    .filter(isVisible)
+    .filter(i => isVisible(i) && onStore(catById[i.categoryId]))
     .map(i => toStoreItem(i, catById[i.categoryId], hhmm))
     .filter(i => i.price > 0);
 
@@ -157,7 +162,8 @@ async function quoteCart(branchSlug, cart = {}) {
 
   const data     = getOwnerSetupData();
   const catById  = Object.fromEntries((data.menu?.categories || []).map(c => [c.id, c]));
-  const menuById = Object.fromEntries((await fetchMenuItems(outlet.id)).filter(isVisible).map(i => [i.id, i]));
+  const menuById = Object.fromEntries((await fetchMenuItems(outlet.id))
+    .filter(i => isVisible(i) && onStore(catById[i.categoryId])).map(i => [i.id, i]));
 
   // Merge duplicate ids, clamp quantities
   const wanted = new Map();
@@ -423,7 +429,8 @@ async function listCustomerOrders(tenantId, phone) {
 /** How many items a branch can actually sell online (visible + priced). */
 async function sellableItemCount(outletId) {
   const items = await fetchMenuItems(outletId).catch(() => []);
-  return items.filter(i => isVisible(i) &&
+  const catById = Object.fromEntries((getOwnerSetupData().menu?.categories || []).map(c => [c.id, c]));
+  return items.filter(i => isVisible(i) && onStore(catById[i.categoryId]) &&
     (Number(i.onlinePrice) > 0 || Number(i.price) > 0)).length;
 }
 

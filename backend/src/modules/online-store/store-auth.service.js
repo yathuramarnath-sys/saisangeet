@@ -127,6 +127,72 @@ function redeemLinkToken(linkToken) {
   return { token, phone: payload.phone };
 }
 
+
+// ── "Continue with WhatsApp" login ──────────────────────────────────────────
+// No template needed: the CUSTOMER sends us a message, so WhatsApp itself proves
+// they own the number. The store page gets a short code + a secret poll key,
+// opens WhatsApp with "… Code PL12345" pre-filled, and polls until our webhook
+// sees that code arrive from a phone. Only the browser that started it (holds the
+// poll key) can pick up the login.
+
+const WA_LOGIN_TTL_MS = 10 * 60 * 1000;
+const waLogins = new Map();   // code → { pollKey, expiresAt, phone, ctx }
+
+function sweepWaLogins(now = Date.now()) {
+  for (const [k, v] of waLogins) if (v.expiresAt < now) waLogins.delete(k);
+}
+
+/** @param ctx { tenantId, storeName, slug, branch, returnUrl } (server-computed) */
+function startWhatsAppLogin(ctx) {
+  if (!env.platoWhatsAppNumber) throw new Error("WhatsApp login is not available right now.");
+  sweepWaLogins();
+  if (waLogins.size > 20000) throw new Error("Too many logins right now. Please try again in a minute.");
+  let code;
+  do { code = `PL${crypto.randomInt(100000, 1000000)}`; } while (waLogins.has(code));
+  const pollKey = crypto.randomBytes(18).toString("base64url");
+  waLogins.set(code, { pollKey, expiresAt: Date.now() + WA_LOGIN_TTL_MS, phone: null, ctx });
+  const where = ctx.branch ? `${ctx.slug}/${ctx.branch}` : ctx.slug;
+  const text  = `Hi! Log me in to order from ${ctx.storeName}. Code ${code} (${where})`;
+  return {
+    code, pollKey,
+    waLink: `https://wa.me/${env.platoWhatsAppNumber}?text=${encodeURIComponent(text)}`,
+    expiresInSec: WA_LOGIN_TTL_MS / 1000,
+  };
+}
+
+/** Webhook: a message containing a login code arrived from `phone`. → ctx or null */
+const waMisses = new Map();   // phone → { count, until } — stops code guessing
+function confirmWhatsAppLogin(text, phone) {
+  const m = /\bPL(\d{6})\b/i.exec(String(text || ""));
+  if (!m) return null;
+  const who = normalizePhone(phone);
+  const miss = waMisses.get(who);
+  if (miss && miss.until > Date.now() && miss.count >= 5) return { blocked: true };
+  const entry = waLogins.get(`PL${m[1]}`);
+  if (!entry || entry.expiresAt < Date.now()) {
+    const cur = miss && miss.until > Date.now() ? miss : { count: 0, until: Date.now() + WA_LOGIN_TTL_MS };
+    cur.count += 1;
+    waMisses.set(who, cur);
+    if (waMisses.size > 50000) waMisses.clear();
+    return { expired: true };
+  }
+  if (entry.phone && entry.phone !== normalizePhone(phone)) return null;   // already claimed by another number
+  entry.phone = normalizePhone(phone);
+  return { ctx: entry.ctx, phone: entry.phone };
+}
+
+/** Store page polls. → { status: "waiting" } | { status: "done", token, phone } */
+function pollWhatsAppLogin(code, pollKey) {
+  const entry = waLogins.get(String(code || ""));
+  if (!entry || entry.expiresAt < Date.now()) throw new Error("Login timed out. Tap Continue with WhatsApp again.");
+  const a = Buffer.from(String(pollKey || "")), b = Buffer.from(entry.pollKey);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new Error("Invalid login.");
+  if (!entry.phone) return { status: "waiting" };
+  waLogins.delete(String(code));
+  const token = jwt.sign({ scope: "store", phone: entry.phone }, env.jwtSecret, { expiresIn: TOKEN_TTL });
+  return { status: "done", token, phone: entry.phone };
+}
+
 /** Express middleware: requires a valid customer token → req.customer = { phone } */
 function requireCustomer(req, res, next) {
   const header = req.headers.authorization || "";
@@ -141,4 +207,7 @@ function requireCustomer(req, res, next) {
   }
 }
 
-module.exports = { sendOtp, verifyOtp, requireCustomer, normalizePhone, issueLinkToken, redeemLinkToken };
+module.exports = {
+  sendOtp, verifyOtp, requireCustomer, normalizePhone, issueLinkToken, redeemLinkToken,
+  startWhatsAppLogin, confirmWhatsAppLogin, pollWhatsAppLogin,
+};
