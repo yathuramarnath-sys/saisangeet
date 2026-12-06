@@ -24,6 +24,9 @@ const { isDatabaseEnabled } = require("../../db/database-mode");
 const { getStoreSettings, isOpenAt, effectivePayment, openState } = require("./online-store.service");
 const { distanceKm: distanceBetween } = require("./location.service");
 const { rememberFromOrder } = require("./store-customers.service");
+const { getStoreCustomer }  = require("../../db/store-customers.repository");
+const { getCurrentTenantId } = require("../../data/tenant-context");
+const offers = require("../discounts/online-offers");
 
 const HIDDEN_STATUSES = new Set(["hidden", "draft", "inactive", "archived", "disabled"]);
 const MAX_QTY   = 50;
@@ -82,11 +85,14 @@ function onStore(category) {
 }
 
 /** Shape one menu item for customers. */
-function toStoreItem(item, category, hhmm) {
+function toStoreItem(item, category, hhmm, priceMode = "online") {
   const soldOut   = String(item.salesAvailability || "").toLowerCase() === "sold out";
   const catOpen   = inWindow(category?.availableFrom, category?.availableTo, hhmm);
   const itemOpen  = inWindow(item.availableFrom, item.availableTo, hhmm);
-  const price     = Number(item.onlinePrice) > 0 ? Number(item.onlinePrice) : Number(item.price) || 0;
+  // Website price: the item's Swiggy/Zomato price (default) or the counter price
+  const counter   = Number(item.price) || 0;
+  const price     = priceMode === "counter" && counter > 0 ? counter
+    : Number(item.onlinePrice) > 0 ? Number(item.onlinePrice) : counter;
   let availableFrom = null;
   if (!catOpen)  availableFrom = category.availableFrom;
   else if (!itemOpen) availableFrom = item.availableFrom;
@@ -117,8 +123,9 @@ async function getBranchMenu(branchSlug) {
   const catById    = Object.fromEntries(categories.map(c => [c.id, c]));
   const items      = (await fetchMenuItems(outlet.id))
     .filter(i => isVisible(i) && onStore(catById[i.categoryId]))
-    .map(i => toStoreItem(i, catById[i.categoryId], hhmm))
+    .map(i => toStoreItem(i, catById[i.categoryId], hhmm, settings.priceMode))
     .filter(i => i.price > 0);
+  const catNames = Object.fromEntries(categories.map(c => [c.id, c.name]));
 
   const usedCats = new Set(items.map(i => i.categoryId));
   return {
@@ -137,7 +144,23 @@ async function getBranchMenu(branchSlug) {
         availableNow: inWindow(c.availableFrom, c.availableTo, hhmm),
       })),
     items,
+    // Live offers from Owner → Discounts (happy hours, deals, first order)
+    offers: offers.liveOffers(data.discounts?.rules, { outletName: outlet.name, catNames }),
   };
+}
+
+/** Delivery charge for this distance (flat, or base + per extra km). */
+function deliveryCharge(delivery, distanceKm) {
+  if (delivery.chargeMode !== "distance" || distanceKm === null || distanceKm === undefined) return round2(delivery.charge);
+  const extraKm = Math.max(0, Math.ceil(distanceKm - delivery.baseKm - 1e-9));
+  return round2(delivery.baseCharge + extraKm * delivery.perKm);
+}
+
+/** First online order with this restaurant? null = not logged in. */
+async function isFirstOrder(tenantId, phone) {
+  if (!tenantId || !phone) return null;
+  const profile = await getStoreCustomer(tenantId, phone).catch(() => null);
+  return profile ? !(Number(profile.orderCount) > 0) : null;
 }
 
 // ── Quote (server-side pricing) ───────────────────────────────────────────────
@@ -147,7 +170,7 @@ async function getBranchMenu(branchSlug) {
  * @param {string} branchSlug
  * @param {{ mode: "pickup"|"delivery", items: [{ id, qty, note }] }} cart
  */
-async function quoteCart(branchSlug, cart = {}) {
+async function quoteCart(branchSlug, cart = {}, { phone = null } = {}) {
   const branch = findBranch(branchSlug);
   if (!branch) return { canOrder: false, errors: ["This branch is not taking online orders."] };
   const { outlet, settings } = branch;
@@ -179,11 +202,11 @@ async function quoteCart(branchSlug, cart = {}) {
   if (!wanted.size) errors.push("Your cart is empty.");
 
   const lines = [];
-  let subtotal = 0, packing = 0, tax = 0;
+  let subtotal = 0, packing = 0, taxFull = 0, appItems = 0, appTax = 0;
   for (const [id, { qty, note }] of wanted) {
     const item = menuById[id];
     if (!item) { errors.push("An item in your cart is no longer on the menu."); continue; }
-    const shown = toStoreItem(item, catById[item.categoryId], hhmm);
+    const shown = toStoreItem(item, catById[item.categoryId], hhmm, settings.priceMode);
     if (!shown.available) {
       errors.push(shown.soldOut ? `${item.name} is sold out.`
         : shown.availableFrom ? `${item.name} is available from ${to12h(shown.availableFrom)}.`
@@ -197,20 +220,23 @@ async function quoteCart(branchSlug, cart = {}) {
 
     subtotal += lineTotal;
     packing  += packEach * qty;
-    if (exclusive) tax += (lineTotal * rate) / 100;
+    if (exclusive) taxFull += (lineTotal * rate) / 100;
 
-    lines.push({ menuItemId: id, name: item.name, price: shown.price, qty, note, lineTotal });
+    // What this line costs on delivery apps (the item's Swiggy/Zomato price)
+    const appLine = (Number(item.onlinePrice) > 0 ? Number(item.onlinePrice) : shown.price) * qty;
+    appItems += appLine;
+    if (exclusive) appTax += (appLine * rate) / 100;
+
+    lines.push({ menuItemId: id, categoryId: item.categoryId, name: item.name, price: shown.price, qty, note, lineTotal });
   }
 
   subtotal = round2(subtotal);
   packing  = round2(packing);
-  tax      = round2(tax);
 
   let deliveryFee = 0;
   let distanceKm  = null;
   if (mode === "delivery") {
     const free = settings.delivery.freeAbove > 0 && subtotal >= settings.delivery.freeAbove;
-    deliveryFee = free ? 0 : round2(settings.delivery.charge);
 
     // Radius check: straight-line distance from the shop pin to the customer's pin
     const radius = settings.delivery.radiusKm;
@@ -225,16 +251,44 @@ async function quoteCart(branchSlug, cart = {}) {
         }
       }
     }
+    if (settings.delivery.chargeMode === "distance" && distanceKm === null && drop && settings.location) {
+      distanceKm = Math.round(distanceBetween(settings.location, drop) * 10) / 10;
+    }
+    deliveryFee = free ? 0 : deliveryCharge(settings.delivery, distanceKm);
   }
   if (settings.minOrder > 0 && subtotal < settings.minOrder) {
     errors.push(`Minimum order is ₹${settings.minOrder}. Add ₹${round2(settings.minOrder - subtotal)} more.`);
   }
 
-  const total = round2(subtotal + packing + tax + deliveryFee);
+  // Offer from Owner → Discounts (one per order, the biggest saving)
+  const catNames = Object.fromEntries((data.menu?.categories || []).map(c => [c.id, c.name]));
+  const firstOrder = await isFirstOrder(getCurrentTenantId(), phone);
+  const best = offers.bestOffer(data.discounts?.rules, lines, { outletName: outlet.name, firstOrder, catNames });
+  const discount = best.applied ? Math.min(best.applied.amount, subtotal) : 0;
+
+  // GST on the discounted amount, spread over the bill the same way the POS does
+  const billBase = subtotal + packing + deliveryFee;
+  const factor   = billBase > 0 ? (billBase - discount) / billBase : 1;
+  const tax      = round2(taxFull * factor);
+  const total    = round2(subtotal - discount + packing + tax + deliveryFee);
+
+  // "You save ₹X vs delivery apps" — only when the saving is real
+  let compare = null;
+  if (settings.compare?.enabled && lines.length) {
+    const appTotal = Math.round(appItems + appTax + packing + deliveryFee + settings.compare.platformFee + settings.compare.packing);
+    const savings  = Math.round(appTotal - total);
+    if (savings >= 1) compare = { appTotal, savings };
+  }
+
   return {
     canOrder: errors.length === 0,
     errors: [...new Set(errors)],
     mode, lines, subtotal, packing, tax, deliveryFee, total, distanceKm,
+    discount: round2(discount),
+    offer:     best.applied ? { id: best.applied.id, name: best.applied.name } : null,
+    nextOffer: best.next,       // "Add ₹60 more to get 15% off"
+    loginOffer: best.loginFor,  // "Log in — ₹50 off your first order"
+    compare,
     etaMins: mode === "delivery" ? settings.delivery.etaMins : settings.pickup.prepMins,
   };
 }
@@ -263,7 +317,7 @@ function nextOrderNo(tenantId, outletId) {
  * @returns {{ draft } | { errors }}
  */
 async function prepareOrder(tenantId, branchSlug, phone, body = {}) {
-  const quote = await quoteCart(branchSlug, body);
+  const quote = await quoteCart(branchSlug, body, { phone });
   if (!quote.canOrder) return { errors: quote.errors };
 
   const { outlet, settings } = findBranch(branchSlug);
@@ -313,11 +367,15 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
       ...quote.lines.map(l => ({ menuItemId: l.menuItemId, name: l.name, price: l.price, quantity: l.qty, note: l.note })),
       ...extraLines,
     ],
+    // Website / WhatsApp offer → the POS bill's discount (GST on the discounted amount)
+    discount:     quote.discount || 0,
+    discountName: quote.offer?.name || "",
     total:  quote.total,
     etaMin: quote.etaMins,
     notes:  [
       quote.mode === "delivery" ? "🛵 DELIVERY" : "🛍️ PICKUP",
       paid ? "✅ PAID ONLINE" : quote.mode === "delivery" ? "Cash on delivery" : "Pay at counter",
+      quote.discount > 0 ? `🏷️ ${quote.offer?.name || "Offer"} −₹${quote.discount}` : "",
       c.notes,
     ].filter(Boolean).join(" · "),
     meta: {
@@ -331,6 +389,9 @@ async function commitOrder(tenantId, draft, paymentInfo = { paymentStatus: "cod"
       packing:       quote.packing,
       tax:           quote.tax,
       deliveryFee:   quote.deliveryFee,
+      discount:      quote.discount || 0,
+      offerId:       quote.offer?.id || null,
+      offerName:     quote.offer?.name || "",
       location:      quote.mode === "delivery" && c.lat !== null && c.lng !== null ? { lat: c.lat, lng: c.lng } : null,
       distanceKm:    quote.mode === "delivery" ? quote.distanceKm : null,
       customerOrderCount: regular.orderCount,   // 1 = first order with this restaurant
@@ -389,6 +450,7 @@ function toCustomerView(order, outletName) {
       menuItemId: i.menuItemId, name: i.name, qty: i.quantity, price: i.price,
     })),
     subtotal: m.subtotal, packing: m.packing, tax: m.tax, deliveryFee: m.deliveryFee, total: order.total,
+    discount: m.discount || 0, offerName: m.offerName || "",
     paid:     m.paymentStatus === "paid",
     refunded: !!order.refund,
     etaMins:   order.etaMin,

@@ -44,11 +44,11 @@ const {
   openState,
 } = require("./online-store.service");
 const { storeOrderStats } = require("../online-orders/online-orders.repository");
-const { countStoreCustomers } = require("../../db/store-customers.repository");
+const { countStoreCustomers, listStoreCustomers } = require("../../db/store-customers.repository");
 const domains = require("./domains.service");
 const { saveStoreAsset, getStoreAsset, deleteStoreAsset } = require("../../db/store-assets.repository");
 const { resolveLocation } = require("./location.service");
-const { sendOtp, verifyOtp, requireCustomer, redeemLinkToken, startWhatsAppLogin, pollWhatsAppLogin } = require("./store-auth.service");
+const { sendOtp, verifyOtp, requireCustomer, customerPhoneFrom, redeemLinkToken, startWhatsAppLogin, pollWhatsAppLogin } = require("./store-auth.service");
 const { handleInbound, storeBaseUrl } = require("./store-chat.service");
 const {
   getBranchMenu,
@@ -223,6 +223,20 @@ onlineStoreRouter.get("/", requireAuth, asyncHandler(async (req, res) => {
     }
   }
   res.json(overview);
+}));
+
+// Owner → Reports → Customers: online customers (name, phone, orders, spent, saved addresses)
+onlineStoreRouter.get("/customers", requireAuth, requirePermission("reports.view"), asyncHandler(async (req, res) => {
+  const list = await listStoreCustomers(req.user.tenantId);
+  res.json(list.map(c => ({
+    phone:      c.phone,
+    name:       c.name,
+    orderCount: c.orderCount,
+    spent:      c.spent,
+    firstOrderAt: c.firstOrderAt,
+    lastOrderAt:  c.lastOrderAt,
+    addresses:  (c.addresses || []).map(a => ({ label: a.label, address: a.address })),
+  })));
 }));
 
 onlineStoreRouter.put("/", requireAuth, canManage, asyncHandler(async (req, res) => {
@@ -505,7 +519,7 @@ storePublicRouter.get("/:slug/:branch/menu", withStore, asyncHandler(async (req,
 }));
 
 storePublicRouter.post("/:slug/:branch/quote", storeOrderLimiter, withStore, asyncHandler(async (req, res) => {
-  res.json(await runWithTenant(req.storeTenant.tenantId, () => quoteCart(req.params.branch, req.body || {})));
+  res.json(await runWithTenant(req.storeTenant.tenantId, () => quoteCart(req.params.branch, req.body || {}, { phone: customerPhoneFrom(req) })));
 }));
 
 storePublicRouter.post("/:slug/:branch/orders", storeOrderLimiter, requireCustomer, withStore, asyncHandler(async (req, res) => {

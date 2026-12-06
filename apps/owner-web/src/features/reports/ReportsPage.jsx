@@ -1471,8 +1471,29 @@ function CustomerOrderHistory({ data }) {
 }
 
 // ── Customers Tab ────────────────────────────────────────────────────────────
+// Last 10 digits — POS saves "98765 43210", the online store "919876543210"
+const phoneKey = (p) => String(p || "").replace(/\D/g, "").slice(-10);
+
+/** POS customer master + online-store customers, one row per phone number. */
+function mergeCustomers(pos, online) {
+  const byPhone = new Map();
+  const rows = pos.map(c => ({ ...c, sources: ["POS"], online: null }));
+  rows.forEach(r => { const k = phoneKey(r.phone); if (k.length === 10) byPhone.set(k, r); });
+  for (const o of online) {
+    const k = phoneKey(o.phone);
+    const hit = byPhone.get(k);
+    if (hit) { hit.online = o; hit.sources = ["POS", "Online"]; continue; }
+    rows.push({
+      id: `online-${o.phone}`, name: o.name || "Online customer", phone: `+91 ${k}`,
+      address: "", createdAt: o.firstOrderAt, sources: ["Online"], online: o,
+    });
+  }
+  return rows;
+}
+
 function CustomersTab() {
   const [customers,     setCustomers]     = useState([]);
+  const [view,          setView]          = useState("all");   // all | online | repeat
   const [loading,       setLoading]       = useState(false);
   const [q,             setQ]             = useState("");
   const [expandedPhone, setExpandedPhone] = useState(null);
@@ -1491,47 +1512,59 @@ function CustomersTab() {
 
   useEffect(() => {
     setLoading(true);
-    api.get("/customers")
-      .then(res => setCustomers(Array.isArray(res) ? res : []))
-      .catch(() => setCustomers([]))
+    Promise.all([
+      api.get("/customers").catch(() => []),
+      api.get("/online-store/customers").catch(() => []),
+    ])
+      .then(([pos, online]) => setCustomers(mergeCustomers(Array.isArray(pos) ? pos : [], Array.isArray(online) ? online : [])))
       .finally(() => setLoading(false));
   }, []);
 
   const lq = q.trim().toLowerCase();
+  const inView = customers.filter(c =>
+    view === "online" ? !!c.online :
+    view === "repeat" ? (c.online?.orderCount || 0) >= 2 : true);
   const filtered = lq
-    ? customers.filter(c =>
+    ? inView.filter(c =>
         (c.name  || "").toLowerCase().includes(lq) ||
         (c.phone || "").includes(lq) ||
         (c.email || "").toLowerCase().includes(lq) ||
         (c.gstin || "").toLowerCase().includes(lq)
       )
-    : customers;
+    : inView;
 
-  const custHeaders = ["Name", "Phone", "Email", "GSTIN", "Address", "Company", "Notes", "Saved On"];
+  const fmtDate = (d) => d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
+  const addressText = (c) => c.online?.addresses?.length
+    ? c.online.addresses.map(a => `${a.label}: ${a.address}`).join(" | ")
+    : [c.company, c.address].filter(Boolean).join(" · ");
+  const custHeaders = ["Name", "Phone", "Source", "Online orders", "Spent online", "Last online order", "Email", "GSTIN", "Address", "Notes", "Saved On"];
   const custRows    = filtered.map(c => [
-    c.name, c.phone || "", c.email || "", c.gstin || "",
-    c.address || "", c.company || "", c.notes || "",
-    c.createdAt ? new Date(c.createdAt).toLocaleDateString("en-IN") : ""
+    c.name, c.phone || "", c.sources.join(" + "),
+    c.online ? c.online.orderCount : "", c.online ? c.online.spent : "", fmtDate(c.online?.lastOrderAt),
+    c.email || "", c.gstin || "", addressText(c), c.notes || "", fmtDate(c.createdAt),
   ]);
 
   const withPhone = customers.filter(c => c.phone).length;
-  const withEmail = customers.filter(c => c.email).length;
-  const withGstin = customers.filter(c => c.gstin).length;
+  const onlineCount = customers.filter(c => c.online).length;
+  const repeatCount = customers.filter(c => (c.online?.orderCount || 0) >= 2).length;
 
   return (
     <div className="rpt-body">
-      <SectionHead eyebrow="Saved from POS" title="Customer List" />
+      <SectionHead eyebrow="POS + website / WhatsApp orders" title="Customer List" />
 
       {/* KPIs */}
       <div className="rpt-kpi-row" style={{ marginBottom: 20 }}>
         <KpiCard dark label="Total Customers" value={customers.length} sub="in master list" />
+        <KpiCard label="Online customers" value={onlineCount} sub="ordered on website / WhatsApp" />
+        <KpiCard label="Ordered again"    value={repeatCount} sub="2+ online orders" />
         <KpiCard label="With Phone"  value={withPhone} sub="can send SMS / WhatsApp" />
-        <KpiCard label="With Email"  value={withEmail} sub="can send emails" />
-        <KpiCard label="With GSTIN"  value={withGstin} sub="B2B / GST billing" />
       </div>
 
       {/* Search + Export */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, alignItems: "center", flexWrap: "wrap" }}>
+        {[["all", "All"], ["online", "Online"], ["repeat", "Repeat (2+)"]].map(([k, label]) => (
+          <button key={k} type="button" className={`rpt-view-btn${view === k ? " on" : ""}`} onClick={() => setView(k)}>{label}</button>
+        ))}
         <input
           type="text"
           placeholder="Search by name, phone, email or GSTIN…"
@@ -1555,8 +1588,8 @@ function CustomersTab() {
           <div className="rpt-empty-icon">👥</div>
           <strong>No customers saved yet</strong>
           <p>
-            Customer details are saved when the cashier fills in the Customer form on the POS
-            (credit bill, takeaway, or delivery orders). They'll appear here automatically.
+            Customers are saved when the cashier fills in the Customer form on the POS, and
+            automatically when someone orders on your website or WhatsApp (with their saved addresses).
           </p>
           <p className="rpt-empty-hint">
             Use customer data for birthday wishes, WhatsApp promotions, and GST invoicing.
@@ -1572,7 +1605,8 @@ function CustomersTab() {
         <table className="rpt-table">
           <thead>
             <tr>
-              <th>Name</th><th>Phone</th><th>Email</th><th>GSTIN</th>
+              <th>Name</th><th>Phone</th><th>Source</th><th>Online orders</th><th>Last online order</th>
+              <th>Email</th><th>GSTIN</th>
               <th>Address / Company</th><th>Notes</th><th>Saved On</th>
               <th style={{ width: 72, textAlign: "center" }}>Orders</th>
             </tr>
@@ -1585,15 +1619,19 @@ function CustomersTab() {
                   <td>{c.phone
                     ? <a href={`tel:${c.phone}`} style={{ color: "#059669", textDecoration: "none", fontWeight: 600 }}>{c.phone}</a>
                     : <span style={{ color: "#9ca3af" }}>—</span>}</td>
+                  <td>{c.sources.map(src => (
+                    <span key={src} style={{ fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 6, marginRight: 4,
+                      background: src === "Online" ? "#ecfdf5" : "#f3f4f6", color: src === "Online" ? "#047857" : "#4b5563" }}>{src}</span>
+                  ))}</td>
+                  <td>{c.online ? <><strong>{c.online.orderCount}</strong> · ₹{Number(c.online.spent || 0).toLocaleString("en-IN")}</> : <span style={{ color: "#9ca3af" }}>—</span>}</td>
+                  <td>{c.online?.lastOrderAt ? fmtDate(c.online.lastOrderAt) : <span style={{ color: "#9ca3af" }}>—</span>}</td>
                   <td>{c.email || <span style={{ color: "#9ca3af" }}>—</span>}</td>
                   <td>{c.gstin
                     ? <span style={{ fontFamily: "monospace", fontSize: 12, background: "#f0fdf4", color: "#166534", padding: "2px 6px", borderRadius: 4 }}>{c.gstin}</span>
                     : <span style={{ color: "#9ca3af" }}>—</span>}</td>
-                  <td>{[c.company, c.address].filter(Boolean).join(" · ") || <span style={{ color: "#9ca3af" }}>—</span>}</td>
+                  <td>{addressText(c) || <span style={{ color: "#9ca3af" }}>—</span>}</td>
                   <td>{c.notes || <span style={{ color: "#9ca3af" }}>—</span>}</td>
-                  <td>{c.createdAt
-                    ? new Date(c.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
-                    : "—"}</td>
+                  <td>{fmtDate(c.createdAt) || "—"}</td>
                   <td style={{ textAlign: "center" }}>
                     {c.phone
                       ? <button
@@ -1606,7 +1644,7 @@ function CustomersTab() {
                 </tr>
                 {expandedPhone === c.phone && c.phone && (
                   <tr>
-                    <td colSpan={8} style={{ padding: 0, background: "#f8fafc", borderTop: "none" }}>
+                    <td colSpan={11} style={{ padding: 0, background: "#f8fafc", borderTop: "none" }}>
                       <CustomerOrderHistory data={orderCache[c.phone]} />
                     </td>
                   </tr>

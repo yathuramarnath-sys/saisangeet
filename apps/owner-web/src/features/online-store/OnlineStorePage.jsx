@@ -648,8 +648,32 @@ function BranchEditor({ outlet, s, url, waUrl, clash, paymentsReady, onChange })
             <Toggle checked={s.delivery.enabled} onChange={v => setIn("delivery", { enabled: v })} label="🛵 Delivery" />
             {s.delivery.enabled && (
               <div className="os-grid">
-                <NumberField label="Delivery charge" prefix="₹" value={s.delivery.charge}
-                  onChange={v => setIn("delivery", { charge: v })} />
+                <div className="os-field os-span2">
+                  <span>Delivery charge</span>
+                  <div className="os-seg">
+                    <button type="button" className={s.delivery.chargeMode !== "distance" ? "on" : ""}
+                      onClick={() => setIn("delivery", { chargeMode: "flat" })}>Flat</button>
+                    <button type="button" className={s.delivery.chargeMode === "distance" ? "on" : ""}
+                      onClick={() => setIn("delivery", { chargeMode: "distance" })}>By distance</button>
+                  </div>
+                </div>
+                {s.delivery.chargeMode === "distance" ? (
+                  <>
+                    <NumberField label="First" suffix="km" value={s.delivery.baseKm}
+                      onChange={v => setIn("delivery", { baseKm: v })} />
+                    <NumberField label="Charge for that" prefix="₹" value={s.delivery.baseCharge}
+                      onChange={v => setIn("delivery", { baseCharge: v })} />
+                    <NumberField label="Every extra km" prefix="₹" value={s.delivery.perKm}
+                      onChange={v => setIn("delivery", { perKm: v })} />
+                    <p className="os-hint os-span2">
+                      Example: 6 km = ₹{s.delivery.baseCharge} + {Math.max(0, 6 - s.delivery.baseKm)} × ₹{s.delivery.perKm} = ₹{s.delivery.baseCharge + Math.max(0, 6 - s.delivery.baseKm) * s.delivery.perKm}.
+                      Needs the shop's map pin (Address & map).
+                    </p>
+                  </>
+                ) : (
+                  <NumberField label="Charge" prefix="₹" value={s.delivery.charge}
+                    onChange={v => setIn("delivery", { charge: v })} />
+                )}
                 <NumberField label="Free above" prefix="₹" value={s.delivery.freeAbove}
                   onChange={v => setIn("delivery", { freeAbove: v })} />
                 <NumberField label="Radius" suffix="km" value={s.delivery.radiusKm}
@@ -663,6 +687,30 @@ function BranchEditor({ outlet, s, url, waUrl, clash, paymentsReady, onChange })
         {!s.pickup.enabled && !s.delivery.enabled && (
           <p className="os-warn">Turn on Pickup or Delivery — otherwise this branch won't show in the store.</p>
         )}
+      </Section>
+
+      <Section id="bx-prices" title="Website prices" hint="Offers like happy hours and first-order discounts are set up in Discounts.">
+        <div className="os-stack">
+          <div className="os-field">
+            <span>Price customers pay on your website and WhatsApp</span>
+            <div className="os-seg">
+              <button type="button" className={s.priceMode === "counter" ? "on" : ""} onClick={() => set({ priceMode: "counter" })}>Counter price (cheaper than apps)</button>
+              <button type="button" className={s.priceMode !== "counter" ? "on" : ""} onClick={() => set({ priceMode: "online" })}>Same as Swiggy/Zomato price</button>
+            </div>
+            <small className="os-hint">Swiggy/Zomato price = each item's “Online ₹” price in Menu. Items without one use the counter price.</small>
+          </div>
+          <Toggle checked={s.compare?.enabled} onChange={v => set({ compare: { ...s.compare, enabled: v } })}
+            label="Show “You save ₹X vs delivery apps” in the cart"
+            hint="Worked out from your Online ₹ prices plus the app charges below. Shown only when the customer really saves." />
+          {s.compare?.enabled && (
+            <div className="os-grid">
+              <NumberField label="App platform fee" prefix="₹" value={s.compare.platformFee}
+                onChange={v => set({ compare: { ...s.compare, platformFee: v } })} />
+              <NumberField label="Extra packing on apps" prefix="₹" value={s.compare.packing}
+                onChange={v => set({ compare: { ...s.compare, packing: v } })} />
+            </div>
+          )}
+        </div>
       </Section>
 
       <Section id="bx-pay" title="Payment & orders">
@@ -718,7 +766,7 @@ function BranchDrawer({ outlet, s, status, url, waUrl, clash, paymentsReady, dir
           <button type="button" className="os-x" onClick={onClose} aria-label="Close">×</button>
         </header>
         <nav className="os-drawer-nav">
-          {[["bx-link", "Link & QR"], ["bx-hours", "Hours"], ["bx-place", "Address & map"], ["bx-modes", "Pickup & delivery"], ["bx-pay", "Payment"], ["bx-alerts", "Alerts"]].map(([id, label]) => (
+          {[["bx-link", "Link & QR"], ["bx-hours", "Hours"], ["bx-place", "Address & map"], ["bx-modes", "Pickup & delivery"], ["bx-prices", "Prices"], ["bx-pay", "Payment"], ["bx-alerts", "Alerts"]].map(([id, label]) => (
             <button key={id} type="button" onClick={() => bodyRef.current?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{label}</button>
           ))}
         </nav>

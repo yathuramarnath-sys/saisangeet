@@ -109,6 +109,9 @@ async function loadTodayOnlineOrders() {
     acceptedBy:  r.accepted_by,
     meta:        r.meta || null,
     refund:      r.meta?.refund || undefined,
+    // Plato store offer → POS bill discount (kept in meta)
+    discount:     Number(r.meta?.discount) || 0,
+    discountName: r.meta?.offerName || "",
   }));
 }
 
@@ -210,6 +213,8 @@ function rowToOrder(r) {
     rejectReason: r.reject_reason,
     meta:         r.meta || null,
     refund:       r.meta?.refund || undefined,
+    discount:     Number(r.meta?.discount) || 0,
+    discountName: r.meta?.offerName || "",
   };
 }
 

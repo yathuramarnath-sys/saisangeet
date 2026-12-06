@@ -193,6 +193,18 @@ function pollWhatsAppLogin(code, pollKey) {
   return { status: "done", token, phone: entry.phone };
 }
 
+/** Phone from an optional customer token (quote: first-order offer). Never throws. */
+function customerPhoneFrom(req) {
+  const header = req.headers.authorization || "";
+  if (!header.startsWith("Bearer ")) return null;
+  try {
+    const payload = jwt.verify(header.slice(7).trim(), env.jwtSecret);
+    return payload.scope === "store" && payload.phone && !payload.tenantId ? payload.phone : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Express middleware: requires a valid customer token → req.customer = { phone } */
 function requireCustomer(req, res, next) {
   const header = req.headers.authorization || "";
@@ -208,6 +220,7 @@ function requireCustomer(req, res, next) {
 }
 
 module.exports = {
+  customerPhoneFrom,
   sendOtp, verifyOtp, requireCustomer, normalizePhone, issueLinkToken, redeemLinkToken,
   startWhatsAppLogin, confirmWhatsAppLogin, pollWhatsAppLogin,
 };

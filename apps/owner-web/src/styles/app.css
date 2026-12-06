@@ -15681,3 +15681,14 @@ button.inv-toggle:focus-visible {
 .os-tabs { overflow-y: hidden; scrollbar-width: none; } .os-tabs::-webkit-scrollbar { display: none; }
 .os-branches > .os-card-head { padding: 14px 16px 8px; border-bottom: 1px solid #eef0ed; }
 .os-hero-linkrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .os-muted-sm { font-size: 12px; color: var(--muted); }
+
+/* Online store: two-option switch (delivery charge mode, website price) */
+.os-seg { display: inline-flex; flex-wrap: wrap; border: 1.5px solid #d1d5db; border-radius: 10px; overflow: hidden; width: fit-content; }
+.os-seg button { border: 0; background: #fff; padding: 7px 12px; font-size: 13px; font-weight: 600; color: #374151; cursor: pointer; }
+.os-seg button + button { border-left: 1.5px solid #d1d5db; }
+.os-seg button.on { background: #059669; color: #fff; }
+.os-span2 { grid-column: 1 / -1; }
+
+/* Reports → Customers: All / Online / Repeat filter */
+.rpt-view-btn { border: 1.5px solid #d1d5db; background: #fff; color: #374151; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.rpt-view-btn.on { background: #059669; border-color: #059669; color: #fff; }

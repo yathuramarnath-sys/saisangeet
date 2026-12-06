@@ -267,3 +267,16 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 
 .toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); max-width: 92vw; z-index: 60;
   background: #1f2a24; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+
+/* ── offers + savings ─────────────────────────────────────────────────── */
+.offers { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
+.offer { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.offer strong { font-size: 13px; color: #065f46; }
+.offer small { font-size: 12px; color: #047857; }
+.offer.deal { background: #fffbeb; border-color: #fcd34d; }
+.offer.deal strong, .offer.deal small { color: #92400e; }
+.bill .bill-discount span { color: #047857; font-weight: 700; }
+.bill-hint { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: #047857; }
+.save-box { margin-top: 10px; background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.save-box strong { color: #065f46; font-size: 15px; }
+.save-box span { color: #047857; font-size: 12px; }

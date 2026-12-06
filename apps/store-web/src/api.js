@@ -79,7 +79,8 @@ export function resolveStore() {
 
 export const api = {
   menu:      (slug, branch)       => request(`/${slug}/${branch}/menu`),
-  quote:     (slug, branch, cart) => request(`/${slug}/${branch}/quote`, { method: "POST", body: cart }),
+  // Sends the login token when there is one (first-order offer); never logs out on its own
+  quote:     (slug, branch, cart) => request(`/${slug}/${branch}/quote`, { method: "POST", body: cart, auth: !!session.token }),
   sendOtp:   (phone)              => request(`/otp/send`, { method: "POST", body: { phone } }),
   verifyOtp: (phone, code)        => request(`/otp/verify`, { method: "POST", body: { phone, code } }),
   linkLogin: (token)              => request(`/link/verify`, { method: "POST", body: { token } }),
