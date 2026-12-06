@@ -181,7 +181,8 @@ async function buildOverview(tenantId) {
       Object.entries(settings.outlets).map(([id, s]) => [id, baseUrl ? `${baseUrl}/${s.slug}` : null])
     ),
     customDomain: custom
-      ? { domain: custom.domain, status: custom.status, records: custom.detail?.records || domains.dnsInstructions(custom.domain) }
+      ? { domain: custom.domain, status: custom.status, records: custom.detail?.records || domains.dnsInstructions(custom.domain),
+          checkedAt: custom.detail?.checkedAt || null }
       : null,
     autoDomains:  domains.vercelConfigured(),
     // Live state of <slug>.dinexpos.in (DNS + Vercel + SSL)

@@ -249,6 +249,47 @@ function GetFoundCard({ url }) {
 
 // ─── Own domain: 3 clear steps ────────────────────────────────────────────────
 
+/** "https://Order.MyHotel.com/menu" → "order.myhotel.com" (same rules as the server). */
+function cleanDomain(input) {
+  return String(input || "").trim().toLowerCase()
+    .replace(/^https?:\/\//, "").replace(/^www\.(?=[^.]+\.[^.]+$)/, "")
+    .replace(/[/?#].*$/, "").replace(/\.$/, "");
+}
+const DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+// yourrestaurant.com / yourrestaurant.co.in → main address (no sub-name in front)
+function isMainAddress(host) {
+  const parts = host.split(".");
+  const twoPartTld = /^(co|net|org|gen|firm|ind)\.in$|^co\.uk$|^com\.au$/.test(parts.slice(-2).join("."));
+  return parts.length === (twoPartTld ? 3 : 2);
+}
+
+// Defined outside DomainCard so typing doesn't re-create the input (it used to lose focus every key)
+function DomainStep({ n, step, title, children }) {
+  return (
+    <li className={`os-step${step > n ? " done" : step === n ? " current" : ""}`}>
+      <span className="os-step-n">{step > n ? "✓" : n}</span>
+      <div><strong>{title}</strong>{step === n && children}</div>
+    </li>
+  );
+}
+
+function DomainHelp() {
+  return (
+    <details className="os-domain-help">
+      <summary>How does this work? (read first)</summary>
+      <ol>
+        <li><strong>You need a domain you already own</strong> — bought from GoDaddy, Hostinger, BigRock, Namecheap, Cloudflare, etc.
+          No domain? Skip this — your free dinexpos.in link above works everywhere.</li>
+        <li><strong>Use a sub-address, like <code>order.yourrestaurant.com</code>.</strong> Your main website
+          (<code>yourrestaurant.com</code>) keeps working as it is. Connecting the main address itself replaces whatever website is on it today.</li>
+        <li><strong>Type it below</strong> → Plato shows <em>one record</em> to add → add it in your domain provider's
+          <em> DNS settings</em> (whoever made your website can do this in 2 minutes) → tap <em>Check now</em>.</li>
+        <li>It usually goes live in 10–30 minutes (sometimes a few hours), with a free https padlock. Your dinexpos.in link keeps working too.</li>
+      </ol>
+    </details>
+  );
+}
+
 function DomainCard({ overview, onOverview, setError }) {
   const [domain, setDomain] = useState("");
   const [busy, setBusy]     = useState("");
@@ -260,19 +301,22 @@ function DomainCard({ overview, onOverview, setError }) {
     try { onOverview(await fn()); } catch (err) { setError(err.message); } finally { setBusy(""); }
   }
 
-  const step = !custom ? 1 : custom.status === "active" ? 3 : 2;
-  const Step = ({ n, title, children }) => (
-    <li className={`os-step${step > n ? " done" : step === n ? " current" : ""}`}>
-      <span className="os-step-n">{step > n ? "✓" : n}</span>
-      <div><strong>{title}</strong>{step === n && children}</div>
-    </li>
-  );
+  const host   = cleanDomain(domain);
+  const valid  = DOMAIN_RE.test(host) && !host.endsWith("dinexpos.in");
+  const isMain = valid && isMainAddress(host);
+  const step   = !custom ? 1 : custom.status === "active" ? 3 : 2;
+
+  const forWebPerson = custom && [
+    `Please add this DNS record for ${custom.domain} (our online ordering store):`,
+    ...custom.records.map(r => `${r.type}  ·  Name/Host: ${r.name}  ·  Value/Points to: ${r.value}`),
+    "Leave other records as they are. Thanks!",
+  ].join("\n");
 
   return (
     <section className="os-card">
       <div className="os-card-head">
         <h3>🌐 Use your own website address <span className="os-tag">Optional</span></h3>
-        <p>Customers see your brand, e.g. <code>order.yourrestaurant.com</code>. Your existing website stays as it is.</p>
+        <p>Customers see your brand, e.g. <code>order.yourrestaurant.com</code>, instead of the dinexpos.in link.</p>
       </div>
 
       {custom?.status === "active" ? (
@@ -288,45 +332,62 @@ function DomainCard({ overview, onOverview, setError }) {
           </button>
         </div>
       ) : (
-        <ol className="os-steps">
-          <Step n={1} title="Type the address you want">
-            <div className="os-inline">
-              <input className="os-text" value={domain} onChange={e => setDomain(e.target.value.trim())} placeholder="order.yourrestaurant.com" />
-              <button type="button" className="primary-btn" disabled={!domain || busy === "domain"}
-                onClick={() => run("domain", () => connectCustomDomain(domain))}>
-                {busy === "domain" ? "Connecting…" : "Continue"}
-              </button>
-            </div>
-          </Step>
-          <Step n={2} title="Add this record where you bought the domain">
-            {custom && (
-              <>
-                <p className="os-muted">
-                  Log in to GoDaddy / Hostinger / BigRock / Cloudflare → <strong>DNS</strong> or <strong>Manage DNS</strong> →
-                  <strong> Add record</strong>, copy exactly:
+        <>
+          <DomainHelp />
+          <ol className="os-steps">
+            <DomainStep n={1} step={step} title="Type the address you want">
+              <form className="os-inline" onSubmit={e => { e.preventDefault(); if (valid) run("domain", () => connectCustomDomain(host)); }}>
+                <input className="os-text" type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  value={domain} onChange={e => setDomain(e.target.value)} placeholder="order.yourrestaurant.com" />
+                <button type="submit" className="primary-btn" disabled={!valid || busy === "domain"}>
+                  {busy === "domain" ? "Connecting…" : "Continue"}
+                </button>
+              </form>
+              {domain && !valid && <small className="os-err-text">Type only the address, e.g. order.yourrestaurant.com (no spaces).</small>}
+              {isMain && (
+                <p className="os-warn">
+                  <strong>{host}</strong> is your main address — any website on it now will be replaced by the ordering store.{" "}
+                  <button type="button" className="os-link-btn" onClick={() => setDomain(`order.${host}`)}>Use order.{host} instead</button>
                 </p>
-                <table className="os-dns">
-                  <thead><tr><th>Type</th><th>Name / Host</th><th>Value / Points to</th></tr></thead>
-                  <tbody>
-                    {custom.records.map((r, i) => (
-                      <tr key={i}><td>{r.type}</td><td><code>{r.name}</code></td><td><code>{r.value}</code></td></tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="os-hint">Changes usually show in 10–30 minutes (up to a few hours). We'll keep checking.</p>
-                <div className="os-actions">
-                  <button type="button" className="primary-btn" disabled={busy === "verify"}
-                    onClick={() => run("verify", verifyCustomDomain)}>
-                    {busy === "verify" ? "Checking…" : "I've added it — check now"}
-                  </button>
-                  <button type="button" className="os-link-btn" disabled={busy === "remove"}
-                    onClick={() => run("remove", removeCustomDomain)}>Use a different address</button>
-                </div>
-              </>
-            )}
-          </Step>
-          <Step n={3} title="Live with a free SSL certificate (https)" />
-        </ol>
+              )}
+              {valid && !isMain && <small className="os-hint">You'll connect <strong>{host}</strong>. Your main website stays as it is.</small>}
+            </DomainStep>
+            <DomainStep n={2} step={step} title="Add this record where you bought the domain">
+              {custom && (
+                <>
+                  <p className="os-muted">
+                    Log in to GoDaddy / Hostinger / BigRock / Cloudflare → <strong>DNS</strong> or <strong>Manage DNS</strong> →
+                    <strong> Add record</strong>, copy exactly:
+                  </p>
+                  <table className="os-dns">
+                    <thead><tr><th>Type</th><th>Name / Host</th><th>Value / Points to</th></tr></thead>
+                    <tbody>
+                      {custom.records.map((r, i) => (
+                        <tr key={i}><td>{r.type}</td><td><code>{r.name}</code></td><td><code>{r.value}</code></td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="os-hint">
+                    If a record with the same name already exists, edit it instead of adding a second one. Changes usually show in 10–30 minutes (up to a few hours).
+                  </p>
+                  <div className="os-actions">
+                    <button type="button" className="primary-btn" disabled={busy === "verify"}
+                      onClick={() => run("verify", verifyCustomDomain)}>
+                      {busy === "verify" ? "Checking…" : "I've added it — check now"}
+                    </button>
+                    <CopyButton text={forWebPerson} label="Copy steps for my web person" />
+                    <button type="button" className="os-link-btn" disabled={busy === "remove"}
+                      onClick={() => run("remove", removeCustomDomain)}>Use a different address</button>
+                  </div>
+                  {custom.checkedAt && (
+                    <p className="os-hint">Last checked {new Date(custom.checkedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })} — not live yet. Check again in a few minutes.</p>
+                  )}
+                </>
+              )}
+            </DomainStep>
+            <DomainStep n={3} step={step} title="Live with a free SSL certificate (https)" />
+          </ol>
+        </>
       )}
     </section>
   );
