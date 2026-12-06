@@ -82,7 +82,77 @@ function ModeToggle({ branch, mode, setMode }) {
 
 // ── login (phone + OTP) ──────────────────────────────────────────────────────
 
-export function LoginBox({ onDone }) {
+/**
+ * "Continue with WhatsApp": the customer sends one pre-filled message to the
+ * Plato number; that message proves the number, and this page logs in by
+ * itself (polling). No SMS / template needed. OTP stays as a fallback.
+ */
+function WhatsAppLogin({ slug, branch, onDone }) {
+  const [wa, setWa]       = useState(null);
+  const [state, setState] = useState("loading");   // loading | ready | waiting | off
+  const doneRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.startWaLogin(slug, branch)
+      .then(r => { if (alive) { setWa(r); setState("ready"); } })
+      .catch(() => alive && setState("off"));
+    return () => { alive = false; };
+  }, [slug, branch]);
+
+  useEffect(() => {
+    if (!wa) return undefined;
+    let timer;
+    const check = async () => {
+      if (doneRef.current) return;
+      try {
+        const r = await api.pollWaLogin(wa.code, wa.pollKey);
+        if (r.status === "done" && !doneRef.current) {
+          doneRef.current = true;
+          const auth = { token: r.token, phone: r.phone };
+          session.set(auth);
+          onDone(auth);
+        }
+      } catch (err) {
+        if (err.status === 400 || err.status === 404) { setWa(null); setState("expired"); }
+      }
+    };
+    timer = setInterval(check, 2500);
+    const onVis = () => document.visibilityState === "visible" && check();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onVis);
+    };
+  }, [wa, onDone]);
+
+  if (state === "off") return null;
+  if (state === "expired") {
+    return (
+      <button type="button" className="btn btn-wa" onClick={() => { setWa(null); setState("loading");
+        api.startWaLogin(slug, branch).then(r => { setWa(r); setState("ready"); }).catch(() => setState("off")); }}>
+        Try WhatsApp login again
+      </button>
+    );
+  }
+  return (
+    <div className="wa-login">
+      <a className={`btn btn-wa${!wa ? " disabled" : ""}`} href={wa?.waLink || undefined}
+        target="_blank" rel="noopener noreferrer" aria-disabled={!wa}
+        onClick={() => setState("waiting")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1 2.7c.1.2 1.8 2.8 4.4 3.9 1.6.7 2.3.8 3.1.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>
+        {wa ? "Continue with WhatsApp" : "Loading…"}
+      </a>
+      {state === "waiting"
+        ? <small className="muted">Tap <b>Send</b> in WhatsApp, then come back here — you'll be logged in automatically.</small>
+        : <small className="muted">Opens WhatsApp with a message ready. Just tap Send. Order updates come to this WhatsApp number.</small>}
+    </div>
+  );
+}
+
+export function LoginBox({ onDone, slug, branch }) {
   const [phone, setPhone] = useState("");
   const [code, setCode]   = useState("");
   const [sent, setSent]   = useState(null);
@@ -113,6 +183,12 @@ export function LoginBox({ onDone }) {
 
   return (
     <div className="login-box">
+      {slug && !sent && (
+        <>
+          <WhatsAppLogin slug={slug} branch={branch} onDone={onDone} />
+          <div className="login-or"><span>or get a code by SMS</span></div>
+        </>
+      )}
       {!sent ? (
         <form onSubmit={send}>
           <label className="field">
@@ -385,7 +461,7 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
               <button type="button" className="btn btn-link" onClick={onLogout}>Change</button>
             </p>
           ) : (
-            <LoginBox onDone={onLogin} />
+            <LoginBox onDone={onLogin} slug={store.slug} branch={branch.slug} />
           )}
         </section>
 

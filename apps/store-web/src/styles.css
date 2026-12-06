@@ -179,6 +179,11 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 .phone-input input { border: 0; border-radius: 0; flex: 1; min-width: 0; }
 .otp-input { letter-spacing: 8px; font-size: 22px !important; font-weight: 800 !important; text-align: center; }
 .login-box form { display: flex; flex-direction: column; gap: 10px; }
+.wa-login { display: flex; flex-direction: column; gap: 8px; }
+.btn-wa { background: #25d366; color: #fff; width: 100%; padding: 14px; font-size: 16px; }
+.btn-wa.disabled { opacity: .6; pointer-events: none; }
+.login-or { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.login-or::before, .login-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .logged-in { margin: 0; display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
 .form-error { margin: 0; color: var(--danger); font-size: 13px; font-weight: 600; }
 

@@ -18,7 +18,7 @@ const { env } = require("../../config/env");
 const wa = require("../../services/whatsapp-cloud.service");
 const { runWithTenant } = require("../../data/tenant-context");
 const { getPublicStore } = require("./online-store.service");
-const { issueLinkToken, normalizePhone } = require("./store-auth.service");
+const { issueLinkToken, normalizePhone, confirmWhatsAppLogin } = require("./store-auth.service");
 const { getSubdomain } = require("../billing/billing.service");
 const { getStoreDomainForTenant } = require("../../db/store-domains.repository");
 const { lastTenantForPhone } = require("../../db/store-customers.repository");
@@ -40,7 +40,7 @@ function inboundText(m) {
 function candidateSlugs(text) {
   const lower = text.toLowerCase();
   const out = [];
-  const bracket = /\(([a-z0-9-]{2,40})\)/.exec(lower);
+  const bracket = /\(([a-z0-9-]{2,40})(?:\/[a-z0-9-]{1,40})?\)/.exec(lower);
   if (bracket) out.push(bracket[1]);
   for (const w of lower.split(/[^a-z0-9-]+/)) {
     if (w.length >= 3 && !SKIP_WORDS.has(w) && !out.includes(w)) out.push(w);
@@ -64,6 +64,32 @@ async function lastOrderSummary(tenantId, phone) {
   return items.map(i => `${i.quantity || i.qty || 1}× ${i.name}`).join(", ") + ((last.items || []).length > 3 ? "…" : "");
 }
 
+/** "(saisangeet/dharmapuri)" → "dharmapuri" — the branch the QR / link was for. */
+function branchFromText(text) {
+  const m = /\([a-z0-9-]{2,40}\/([a-z0-9-]{1,40})\)/.exec(String(text || "").toLowerCase());
+  return m ? m[1] : "";
+}
+
+/** Customer sent the login code from the store page → confirm, tell them to go back. */
+async function handleLoginCode(phone, text) {
+  const hit = confirmWhatsAppLogin(text, phone);
+  if (!hit) return null;
+  if (hit.blocked) return { replied: false, reason: "too many wrong login codes" };
+  if (hit.expired) {
+    await wa.sendText(phone, "That login code has expired. Go back to the order page and tap *Continue with WhatsApp* again.");
+    return { replied: true, reason: "login code expired" };
+  }
+  const { ctx } = hit;
+  const pretty = `+91 ${phone.slice(2, 7)} ${phone.slice(7)}`;
+  const r = await wa.sendLinkButton(phone, {
+    body: `✅ You're logged in as ${pretty}.\n\nGo back to the order page — it continues by itself. If you closed it, tap the button below.`,
+    buttonText: "Back to my order",
+    url: `${ctx.returnUrl}?t=${issueLinkToken(phone)}`,
+    footer: ctx.storeName || "Plato",
+  });
+  return { replied: r.ok, reason: "login confirmed" };
+}
+
 /**
  * @param {object} m          WhatsApp inbound message
  * @param {string} name       customer's WhatsApp profile name (may be empty)
@@ -74,6 +100,10 @@ async function handleInbound(m, name, resolveStoreTenant) {
   let phone;
   try { phone = normalizePhone(m.from); } catch { return { replied: false, reason: "not an Indian mobile" }; }
   if (!["text", "button", "interactive"].includes(m.type)) return { replied: false, reason: `ignored ${m.type}` };
+
+  // Login code from the store page wins over everything (and is never rate limited)
+  const login = await handleLoginCode(phone, inboundText(m));
+  if (login) return login;
 
   const now = Date.now();
   if (now - (lastReply.get(phone) || 0) < REPLY_GAP_MS) return { replied: false, reason: "rate limited" };
@@ -106,15 +136,18 @@ async function handleInbound(m, name, resolveStoreTenant) {
   }
 
   const base   = await storeBaseUrl(found.tenantId, found.slug);
-  const single = store.branches.length === 1 ? `/${store.branches[0].slug}` : "";
+  // Branch QR / link → that branch's menu; one branch → straight to it; else the branch list
+  const wanted = branchFromText(inboundText(m));
+  const branch = store.branches.find(b => b.slug === wanted) || (store.branches.length === 1 ? store.branches[0] : null);
+  const single = branch ? `/${branch.slug}` : "";
   const url    = `${base}${single}?t=${issueLinkToken(phone)}`;
 
   const first  = String(name || "").trim().split(/\s+/)[0];
-  const open   = store.branches.some(b => b.openNow);
+  const open   = branch ? branch.openNow : store.branches.some(b => b.openNow);
   const last   = await lastOrderSummary(found.tenantId, phone);
   const lines  = [
     `Hi${first ? ` ${first}` : ""}! 👋 Order from *${store.name}* — no login code needed.`,
-    open ? "" : `\n${store.branches[0].closedReason || "We're closed right now."}`,
+    open ? "" : `\n${(branch || store.branches[0]).closedReason || "We're closed right now."}`,
     last ? `\nLast time you had: ${last}. Tap *Order again* on the menu.` : "",
   ].filter(Boolean).join("\n");
 
@@ -128,4 +161,4 @@ async function handleInbound(m, name, resolveStoreTenant) {
   return { replied: r.ok, reason: r.ok ? "menu link" : r.error };
 }
 
-module.exports = { handleInbound, candidateSlugs };
+module.exports = { handleInbound, candidateSlugs, branchFromText, storeBaseUrl };
