@@ -224,6 +224,39 @@ export function LoginBox({ onDone, slug, branch }) {
   );
 }
 
+// ── offers (Owner → Discounts, switched on for website / WhatsApp) ───────────
+
+function minutesLeft(iso) {
+  return iso ? Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 60000)) : null;
+}
+
+function OfferBanners({ offers }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!offers?.some(o => o.endsAt)) return undefined;
+    const t = setInterval(() => tick(n => n + 1), 30000);
+    return () => clearInterval(t);
+  }, [offers]);
+  const live = (offers || []).filter(o => minutesLeft(o.endsAt) !== 0);
+  if (!live.length) return null;
+  return (
+    <div className="offers">
+      {live.map(o => {
+        const mins = minutesLeft(o.endsAt);
+        const deal = mins !== null && mins <= 90;
+        return (
+          <div key={o.id} className={`offer${deal ? " deal" : ""}`}>
+            <strong>{o.firstOrder ? "👋 " : deal ? "⏰ " : "🏷️ "}{o.name} · {o.text}</strong>
+            <small>
+              {o.firstOrder ? "On your first order here" : deal ? `Ends in ${mins} min` : o.till ? `Till ${o.till}` : "Applied automatically in your cart"}
+            </small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ── checkout sheet ───────────────────────────────────────────────────────────
 
 const NEW_ADDRESS = "new";
@@ -274,7 +307,7 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
         .finally(() => alive && setQuoting(false));
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [store.slug, branch.slug, mode, items, profile.lat, profile.lng]);
+  }, [store.slug, branch.slug, mode, items, profile.lat, profile.lng, loggedIn]);   // login → first-order offer
 
   const needsAddress = mode === "delivery";
   const detailsOk = profile.name.trim() && (!needsAddress || profile.address.trim().length >= 8);
@@ -379,12 +412,30 @@ function Checkout({ store, branch, menu, cart, setQty, mode, setMode, customer, 
           <section className="card bill">
             <h3>Bill details</h3>
             <div><span>Item total</span><span>{rupees(quote.subtotal)}</span></div>
+            {quote.discount > 0 && (
+              <div className="bill-discount"><span>🏷️ {quote.offer?.name || "Offer"}</span><span>−{rupees(quote.discount)}</span></div>
+            )}
             {quote.packing > 0 && <div><span>Packing</span><span>{rupees(quote.packing)}</span></div>}
             {quote.tax > 0 && <div><span>GST</span><span>{rupees(quote.tax)}</span></div>}
             {mode === "delivery" && (
-              <div><span>Delivery fee</span><span>{quote.deliveryFee > 0 ? rupees(quote.deliveryFee) : "FREE"}</span></div>
+              <div><span>Delivery fee{quote.distanceKm != null && quote.deliveryFee > 0 ? ` (${quote.distanceKm} km)` : ""}</span><span>{quote.deliveryFee > 0 ? rupees(quote.deliveryFee) : "FREE"}</span></div>
             )}
             <div className="bill-total"><span>To pay</span><span>{rupees(quote.total)}</span></div>
+            {mode === "delivery" && quote.deliveryFee > 0 && menu.branch.delivery?.freeAbove > quote.subtotal && (
+              <p className="bill-hint">Add {rupees(menu.branch.delivery.freeAbove - quote.subtotal)} more for free delivery</p>
+            )}
+            {quote.nextOffer && (
+              <p className="bill-hint">Add {rupees(quote.nextOffer.addMore)} more to get {quote.nextOffer.text.split(" · ")[0]} ({quote.nextOffer.name})</p>
+            )}
+            {quote.loginOffer && !loggedIn && (
+              <p className="bill-hint">👋 New here? Log in below — {quote.loginOffer.text} on your first order</p>
+            )}
+            {quote.compare && (
+              <div className="save-box">
+                <strong>💰 You save {rupees(quote.compare.savings)} by ordering here</strong>
+                <span>On delivery apps this order costs about {rupees(quote.compare.appTotal)} · Here {rupees(quote.total)}</span>
+              </div>
+            )}
             {quote.errors?.map(e => <p key={e} className="form-error">{e}</p>)}
           </section>
         )}
@@ -619,8 +670,11 @@ export function MenuPage({ store, branch, navigate }) {
         <p className="mode-info">
           {mode === "pickup"
             ? `Ready in ~${b.pickup.prepMins} min · No delivery fee`
-            : `Delivery in ~${b.delivery.etaMins} min · ${b.delivery.charge > 0 ? `${rupees(b.delivery.charge)} fee` : "Free delivery"}${b.delivery.freeAbove > 0 && b.delivery.charge > 0 ? ` (free above ${rupees(b.delivery.freeAbove)})` : ""}`}
+            : b.delivery.chargeMode === "distance"
+              ? `Delivery in ~${b.delivery.etaMins} min · ${rupees(b.delivery.baseCharge)} up to ${b.delivery.baseKm} km, then ${rupees(b.delivery.perKm)}/km${b.delivery.freeAbove > 0 ? ` (free above ${rupees(b.delivery.freeAbove)})` : ""}`
+              : `Delivery in ~${b.delivery.etaMins} min · ${b.delivery.charge > 0 ? `${rupees(b.delivery.charge)} fee` : "Free delivery"}${b.delivery.freeAbove > 0 && b.delivery.charge > 0 ? ` (free above ${rupees(b.delivery.freeAbove)})` : ""}`}
         </p>
+        <OfferBanners offers={menu.offers} />
 
         <div className="search-row">
           <input type="search" placeholder={`Search ${menu.items.length} items…`} value={search} onChange={e => setSearch(e.target.value)} />

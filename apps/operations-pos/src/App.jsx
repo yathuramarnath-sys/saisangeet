@@ -630,6 +630,7 @@ export function App() {
           const outletName = target?.name || "";
           const active = discountRes.rules.filter(r =>
             r.isActive !== false &&
+            r.channels?.pos !== false &&   // website/WhatsApp-only offers never show to the cashier
             (r.outletScope === "All Outlets" || !r.outletScope || r.outletScope === outletName)
           );
           _cacheDiscounts = active;
@@ -1608,6 +1609,7 @@ export function App() {
         const outletName = outlet?.name || "";
         const active = discRes.rules.filter(r =>
           r.isActive !== false &&
+          r.channels?.pos !== false &&   // website/WhatsApp-only offers never show to the cashier
           (r.outletScope === "All Outlets" || !r.outletScope || r.outletScope === outletName)
         );
         setDiscountRules(active);
@@ -3146,6 +3148,8 @@ export function App() {
         onlineOrderId:  onlineOrder.orderId,
         ticketNumber:   onlineOrder.orderId,
         items:          posItems,
+        // Plato store offer (happy hours / deal / first order) → same bill total the customer saw
+        discountAmount: Number(onlineOrder.discount) || 0,
         customer:       onlineOrder.customer,
         billRequested:  true,
         billRequestedAt: new Date().toISOString(),

@@ -33,6 +33,9 @@ function addOnlineOrder(tenantId, outletId, raw) {
       note:     i.note || "",
       isCharge: i.isCharge === true,      // Store packing / delivery line — not sent to kitchen
     })),
+    // Plato store offer → POS bill discount (₹)
+    discount:     Math.max(0, Number(raw.discount) || 0),
+    discountName: raw.discountName || "",
     total:      Number(raw.total) || 0,
     etaMin:     Number(raw.etaMin) || null,
     notes:      raw.notes || "",

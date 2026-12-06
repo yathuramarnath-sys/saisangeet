@@ -1,5 +1,14 @@
 const { getOwnerSetupData, updateOwnerSetupData } = require("../../data/owner-setup-store");
 const { getState, hydrateState } = require("../operations/operations.memory-store");
+const { ApiError } = require("../../utils/api-error");
+const { cleanOnlineFields, validateRule } = require("./online-offers");
+
+const TRIGGERS = new Set(["manual", "visit_stamp", "birthday", "first_order"]);
+
+function assertValid(rule) {
+  const msg = validateRule(rule);
+  if (msg) throw new ApiError(400, "INVALID_DISCOUNT", msg);
+}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -32,9 +41,12 @@ async function createDiscountRule(payload) {
     timeWindow: payload.timeWindow || "Always on",
     isActive: payload.isActive ?? true,
     notes: payload.notes || "",
-    triggerType: payload.triggerType || "manual",
-    visitStampEvery: payload.triggerType === "visit_stamp" ? (Number(payload.visitStampEvery) || 5) : null
+    triggerType: TRIGGERS.has(payload.triggerType) ? payload.triggerType : "manual",
+    visitStampEvery: payload.triggerType === "visit_stamp" ? (Number(payload.visitStampEvery) || 5) : null,
+    // Website / WhatsApp ordering: where it applies, happy hours, dates, conditions
+    ...cleanOnlineFields(payload)
   };
+  assertValid(rule);
 
   updateOwnerSetupData((current) => ({
     ...current,
@@ -48,38 +60,36 @@ async function createDiscountRule(payload) {
 }
 
 async function updateDiscountRule(ruleId, payload) {
-  let updatedRule = null;
+  const rule = (getOwnerSetupData().discounts?.rules || []).find((r) => r.id === ruleId);
+  if (!rule) return null;
+
+  const updatedTrigger = TRIGGERS.has(payload.triggerType) ? payload.triggerType : (rule.triggerType || "manual");
+  const updatedRule = {
+    ...rule,
+    name: payload.name ?? rule.name,
+    discountType: payload.discountType ?? rule.discountType,
+    discountScope: payload.discountScope ?? rule.discountScope,
+    value: payload.value !== undefined ? Number(payload.value || 0) : rule.value,
+    outletScope: payload.outletScope ?? rule.outletScope,
+    appliesToRole: payload.appliesToRole ?? rule.appliesToRole,
+    requiresApproval: payload.requiresApproval ?? rule.requiresApproval,
+    timeWindow: payload.timeWindow ?? rule.timeWindow,
+    isActive: payload.isActive ?? rule.isActive,
+    notes: payload.notes ?? rule.notes,
+    triggerType: updatedTrigger,
+    visitStampEvery: updatedTrigger === "visit_stamp"
+      ? (payload.visitStampEvery !== undefined ? (Number(payload.visitStampEvery) || 5) : (rule.visitStampEvery || 5))
+      : null,
+    // Old rules without `channels` stay POS-only until the owner edits them
+    ...cleanOnlineFields({ ...payload, triggerType: updatedTrigger, channels: payload.channels ?? rule.channels }, rule)
+  };
+  assertValid(updatedRule);
 
   updateOwnerSetupData((current) => ({
     ...current,
     discounts: {
       ...(current.discounts || {}),
-      rules: (current.discounts?.rules || []).map((rule) => {
-        if (rule.id !== ruleId) {
-          return rule;
-        }
-
-        const updatedTrigger = payload.triggerType ?? rule.triggerType ?? "manual";
-        updatedRule = {
-          ...rule,
-          name: payload.name ?? rule.name,
-          discountType: payload.discountType ?? rule.discountType,
-          discountScope: payload.discountScope ?? rule.discountScope,
-          value: payload.value !== undefined ? Number(payload.value || 0) : rule.value,
-          outletScope: payload.outletScope ?? rule.outletScope,
-          appliesToRole: payload.appliesToRole ?? rule.appliesToRole,
-          requiresApproval: payload.requiresApproval ?? rule.requiresApproval,
-          timeWindow: payload.timeWindow ?? rule.timeWindow,
-          isActive: payload.isActive ?? rule.isActive,
-          notes: payload.notes ?? rule.notes,
-          triggerType: updatedTrigger,
-          visitStampEvery: updatedTrigger === "visit_stamp"
-            ? (payload.visitStampEvery !== undefined ? (Number(payload.visitStampEvery) || 5) : (rule.visitStampEvery || 5))
-            : null
-        };
-
-        return updatedRule;
-      })
+      rules: (current.discounts?.rules || []).map((r) => (r.id === ruleId ? updatedRule : r))
     }
   }));
 

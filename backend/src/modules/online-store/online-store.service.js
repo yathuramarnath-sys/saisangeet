@@ -29,7 +29,12 @@ const OUTLET_DEFAULTS = {
   hours:      { open: "09:00", close: "23:00" },
   minOrder:   0,
   pickup:     { enabled: true,  prepMins: 20 },
-  delivery:   { enabled: false, charge: 0, freeAbove: 0, radiusKm: 5, etaMins: 30 },
+  delivery:   { enabled: false, charge: 0, freeAbove: 0, radiusKm: 5, etaMins: 30,
+                chargeMode: "flat", baseKm: 3, baseCharge: 20, perKm: 8 },
+  // Website price: Swiggy/Zomato price ("online", the old behaviour) or counter price
+  priceMode:  "online",
+  // "You save ₹X vs delivery apps" box — app fees are the owner's estimate
+  compare:    { enabled: false, platformFee: 10, packing: 0 },
   payment:    { online: false, cash: true },   // online (PhonePe) arrives in Phase 3
   autoAccept: false,
 };
@@ -81,6 +86,17 @@ function normalizeOutletSettings(raw = {}, outlet = {}) {
       freeAbove: num(raw.delivery?.freeAbove, d.delivery.freeAbove),
       radiusKm:  num(raw.delivery?.radiusKm,  d.delivery.radiusKm),
       etaMins:   num(raw.delivery?.etaMins,   d.delivery.etaMins),
+      // "flat" = one charge; "distance" = baseCharge for the first baseKm, then perKm
+      chargeMode: raw.delivery?.chargeMode === "distance" ? "distance" : "flat",
+      baseKm:     num(raw.delivery?.baseKm,     d.delivery.baseKm),
+      baseCharge: num(raw.delivery?.baseCharge, d.delivery.baseCharge),
+      perKm:      num(raw.delivery?.perKm,      d.delivery.perKm),
+    },
+    priceMode: raw.priceMode === "counter" ? "counter" : "online",
+    compare: {
+      enabled:     bool(raw.compare?.enabled, d.compare.enabled),
+      platformFee: Math.min(500, num(raw.compare?.platformFee, d.compare.platformFee)),
+      packing:     Math.min(500, num(raw.compare?.packing,     d.compare.packing)),
     },
     payment: {
       online: bool(raw.payment?.online, d.payment.online),
@@ -316,7 +332,8 @@ function getPublicStore(slug, restaurantName) {
       minOrder: s.minOrder,
       pickup:   s.pickup,
       delivery: s.delivery.enabled
-        ? { enabled: true, charge: s.delivery.charge, freeAbove: s.delivery.freeAbove, etaMins: s.delivery.etaMins }
+        ? { enabled: true, charge: s.delivery.charge, freeAbove: s.delivery.freeAbove, etaMins: s.delivery.etaMins,
+            chargeMode: s.delivery.chargeMode, baseKm: s.delivery.baseKm, baseCharge: s.delivery.baseCharge, perKm: s.delivery.perKm }
         : { enabled: false },
       payment:  effectivePayment(s),
     }));

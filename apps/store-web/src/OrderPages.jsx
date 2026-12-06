@@ -125,6 +125,7 @@ export function TrackPage({ store, orderId, navigate }) {
           {order.items.map(i => (
             <div key={i.menuItemId}><span>{i.qty} × {i.name}</span><span>{rupees(i.price * i.qty)}</span></div>
           ))}
+          {order.discount > 0 && <div className="sub bill-discount"><span>🏷️ {order.offerName || "Offer"}</span><span>−{rupees(order.discount)}</span></div>}
           {order.packing > 0 && <div className="sub"><span>Packing</span><span>{rupees(order.packing)}</span></div>}
           {order.tax > 0 && <div className="sub"><span>GST</span><span>{rupees(order.tax)}</span></div>}
           {order.mode === "delivery" && (

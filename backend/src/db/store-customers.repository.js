@@ -143,7 +143,37 @@ async function countStoreCustomers(tenantId) {
   return rows[0]?.n || 0;
 }
 
+/**
+ * Owner → Reports → Customers: everyone who ordered online, newest first,
+ * with what they spent (orders that weren't rejected / cancelled).
+ */
+async function listStoreCustomers(tenantId, limit = 5000) {
+  if (!isDatabaseEnabled()) {
+    return [...memory.entries()]
+      .filter(([k]) => k.startsWith(`${tenantId}:`))
+      .map(([, p]) => ({ ...p, spent: 0 }))
+      .sort((a, b) => String(b.lastOrderAt || "").localeCompare(String(a.lastOrderAt || "")))
+      .slice(0, limit);
+  }
+  const { rows } = await query(
+    `SELECT c.*, COALESCE(o.spent, 0)::float AS spent
+       FROM store_customers c
+       LEFT JOIN (
+         SELECT meta->>'customerPhone' AS phone, SUM(total) AS spent
+           FROM online_orders
+          WHERE tenant_id = $1 AND platform = 'Store' AND status NOT IN ('rejected', 'cancelled')
+          GROUP BY 1
+       ) o ON o.phone = c.phone
+      WHERE c.tenant_id = $1 AND c.order_count > 0
+      ORDER BY c.last_order_at DESC NULLS LAST
+      LIMIT $2`,
+    [tenantId, limit]
+  );
+  return rows.map(r => ({ ...fromRow(r), spent: Math.round(Number(r.spent) || 0) }));
+}
+
 module.exports = {
+  listStoreCustomers,
   countStoreCustomers,
   lastTenantForPhone,
   ensureStoreCustomersTable,
