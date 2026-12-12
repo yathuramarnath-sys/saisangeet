@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { printKOT, loadPrinters } from "../lib/kotPrint";
 import { getPrintLog, clearPrintLog } from "../lib/posPrintQueue";
 import { lsGet, lsSet } from "../lib/ls";
+import { replacePrinterIp } from "../lib/printerMoves";
 
 // Convert POS local table format → flat API table array
 function areasToApiTables(areas) {
@@ -122,6 +123,15 @@ function PrinterTab() {
   }
 
   useEffect(() => { checkAllPrinters(printers); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Printer found at a new IP while this screen is open — show the new IP and
+  // don't let a later Save write the old IP back. (App.jsx updates storage.)
+  useEffect(() => {
+    if (!window.electronAPI?.onPrinterMoved) return;
+    return window.electronAPI.onPrinterMoved(({ oldIp, newIp }) => {
+      setPrinters(prev => replacePrinterIp(prev, oldIp, newIp).list);
+    });
+  }, []);
 
   function persist(updated) {
     setPrinters(updated);
@@ -355,6 +365,12 @@ body{font-family:'Segoe UI',Arial,sans-serif;font-size:13px;width:${paperMm}mm;p
       <div className="pset-routing-note">
         <strong>How routing works:</strong> Kitchen stations and their categories are set in
         Owner Web → Kitchen Stations. Assign each printer to a station here — KOTs route automatically.
+      </div>
+
+      <div className="pset-routing-note">
+        <strong>Network printer IP changed after a power cut?</strong> Plato finds the printer again
+        automatically (by its hardware ID) and updates the IP here. For zero delay, give each printer a
+        fixed IP — set it in the printer's network settings, or reserve its IP in your router (DHCP reservation).
       </div>
 
       {/* Printer list */}
