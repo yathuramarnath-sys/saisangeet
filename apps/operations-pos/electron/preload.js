@@ -103,6 +103,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // can fetch from port 4001 instead of Railway (works with zero internet).
   seedLocalConfig: (config) => ipcRenderer.send("local:seed-config", config),
 
+  // ── Weighing scale (serial) ───────────────────────────────────────────────
+  // Tells main which serial port navigator.serial.requestPort() should return.
+  // mode "list" → no port chosen; read the ports with scaleLastPortList().
+  scaleSetPortMode:  (payload) => ipcRenderer.invoke("scale:set-port-mode", payload),
+  scaleLastPortList: ()        => ipcRenderer.invoke("scale:last-port-list"),
+
   // Captain → POS print delegation: POS calls this when Captain sends /print-kot.
   // Returns a cleanup function — call from useEffect cleanup to prevent listener leaks.
   onPrintKot: (cb) => {

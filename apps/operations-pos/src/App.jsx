@@ -23,6 +23,8 @@ import { CategorySidebar }    from "./components/CategorySidebar";
 import { TablePickerPanel }   from "./components/TablePickerPanel";
 import { CustomerFormModal }  from "./components/CustomerFormModal";
 import { PosSettingsModal }   from "./components/PosSettingsModal";
+import { WeightCaptureModal } from "./components/WeightCaptureModal";
+import { isScaleEnabled } from "./lib/weightScale";
 import { PastOrdersModal }    from "./components/PastOrdersModal";
 import { HeldOrdersModal, isHeldOrder } from "./components/HeldOrdersModal";
 import { LabelPrintModal }    from "./components/LabelPrintModal";
@@ -518,6 +520,7 @@ export function App() {
   const [recycledTicketNums, setRecycledTicketNums] = useState([]);
   const [showCustomerForm,   setShowCustomerForm]   = useState(false);
   const [showSettings,       setShowSettings]       = useState(false);
+  const [weighItem,          setWeighItem]          = useState(null);  // KG/G item waiting for live scale weight
   const [showPastOrders,     setShowPastOrders]     = useState(false);
   const [showHeldOrders,     setShowHeldOrders]     = useState(false);
   const [showLabelPrint,     setShowLabelPrint]     = useState(false);
@@ -551,14 +554,14 @@ export function App() {
       showDayEnd || showCustomerForm || showSettings || showPastOrders || showHeldOrders ||
       showLabelPrint || showBatchLabel || showCreditPanel || showOnlineOrders ||
       showPhonePeQR || showWastage || showStock || showWaitlist || showAdvancePanel ||
-      showWhatsNew
+      showWhatsNew || !!weighItem
     );
   }, [
     showPayment, showSplitBill, showCashIn, showCashOut, showCloseShift,
     showDayEnd, showCustomerForm, showSettings, showPastOrders, showHeldOrders,
     showLabelPrint, showBatchLabel, showCreditPanel, showOnlineOrders,
     showPhonePeQR, showWastage, showStock, showWaitlist, showAdvancePanel,
-    showWhatsNew,
+    showWhatsNew, weighItem,
   ]);
 
   // ── Device heartbeat — keeps online/offline status current on owner dashboard ─
@@ -2130,6 +2133,17 @@ export function App() {
     lsSet("pos_online_orders_enabled", String(next));
     socketRef.current?.emit("online:orders:toggle", { outletId: outlet?.id, enabled: next });
     if (!next) setPendingOnlineCount(0);
+  }
+
+  // Menu tap / + button entry point. Items sold by KG or G open the live-weight
+  // popup when a weighing scale is connected; everything else adds directly.
+  function handleAddItemOrWeigh(item, overrideQty = null, fromScale = false) {
+    const unit = String(item?.unit || "").toUpperCase();
+    if (overrideQty == null && !fromScale && (unit === "KG" || unit === "G") && selectedTableId && isScaleEnabled()) {
+      setWeighItem(item);
+      return;
+    }
+    return handleAddItem(item, overrideQty, fromScale);
   }
 
   async function handleAddItem(item, overrideQty = null, fromScale = false) {
@@ -4239,7 +4253,7 @@ export function App() {
           menuItems={visibleMenuItems}
           activeCategory={activeCategory || visibleCategories[0]?.name}
           onCategoryChange={setActiveCategory}
-          onAddItem={handleAddItem}
+          onAddItem={handleAddItemOrWeigh}
           onToggleAvailability={handleToggleAvailability}
           onToggleCategoryAvailability={handleToggleCategoryAvailability}
           quantities={menuQuantities}
@@ -4341,7 +4355,7 @@ export function App() {
           onPrintBill={handlePrintBill}
           onCounterPrintBill={handleCounterPrintAndSettle}
           onBilledSettle={handleBilledSettle}
-          onAddItem={handleAddItem}
+          onAddItem={handleAddItemOrWeigh}
           onShowHeld={() => setShowHeldOrders(true)}
           heldCount={heldCount}
           cashierName={cashierName}
@@ -4874,6 +4888,18 @@ ${tipRows ? `<div class="section">Waiter Tips (not in sales)</div><table>${tipRo
           cashierName={cashierName}
           activeShift={activeShift}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {weighItem && (
+        <WeightCaptureModal
+          item={weighItem}
+          onConfirm={(qty) => {
+            const it = weighItem;
+            setWeighItem(null);
+            handleAddItemRef.current(it, qty, true);
+          }}
+          onClose={() => setWeighItem(null)}
         />
       )}
 
