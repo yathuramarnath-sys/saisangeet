@@ -1947,8 +1947,13 @@ export function App() {
             showToast(`❌ Scale PLU ${String(plu).padStart(5, "0")} not found — check Scale Sheet`);
             return;
           }
-          const qty100g = +(grams / 100).toFixed(3);
-          handleAddItemRef.current(item, qty100g, true);
+          // Quantity must match the item's billing unit (price × qty):
+          //   unit "G"  → price is per gram → qty in grams
+          //   otherwise → price is per KG   → qty in kg (grams ÷ 1000)
+          const scaleQty = String(item.unit || "").toUpperCase() === "G"
+            ? grams
+            : +(grams / 1000).toFixed(3);
+          handleAddItemRef.current(item, scaleQty, true);
           showToast(`✅ ${item.name} — ${(grams / 1000).toFixed(3)} kg added`);
           return;
         }
