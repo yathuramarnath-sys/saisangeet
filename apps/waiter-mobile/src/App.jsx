@@ -984,8 +984,15 @@ export function App() {
     // free of Capacitor imports.  Retries failed prints every 10 s.
     async function flushPrints() {
       const { sendToThermalPrinter } = await import("./lib/thermalPrint.js");
-      await printFlushQueue(sendToThermalPrinter);
+      const { withPrinterRediscovery } = await import("./lib/printerRediscover.js");
+      // If the printer's IP changed (DHCP after power cut), ask the desktop POS
+      // where it moved, save the new IP and retry once.
+      await printFlushQueue(withPrinterRediscovery(sendToThermalPrinter));
     }
+    function onPrinterMoved(e) {
+      toast(`🖨️ Printer moved to ${e.detail?.newIp} — fixed automatically`, { duration: 4000 });
+    }
+    window.addEventListener("dinex:printer-moved", onPrinterMoved);
 
     bootstrap();
 
@@ -1018,6 +1025,7 @@ export function App() {
       stopWorker();
       stopPrintWorker();
       window.removeEventListener("dinex:flush-prints", flushPrints);
+      window.removeEventListener("dinex:printer-moved", onPrinterMoved);
       window.removeEventListener("dinex:auth-expired", onAuthExpired);
       window.removeEventListener("dinex:pos-ip-changed", onPosIpChanged);
     };

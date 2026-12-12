@@ -103,6 +103,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // can fetch from port 4001 instead of Railway (works with zero internet).
   seedLocalConfig: (config) => ipcRenderer.send("local:seed-config", config),
 
+  // ── Printer moved (DHCP gave a network printer a new IP; POS found it) ──
+  // cb({ oldIp, newIp }). Returns a cleanup function.
+  onPrinterMoved: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on("printer:moved", handler);
+    return () => ipcRenderer.removeListener("printer:moved", handler);
+  },
+
   // ── Weighing scale (serial) ───────────────────────────────────────────────
   // Tells main which serial port navigator.serial.requestPort() should return.
   // mode "list" → no port chosen; read the ports with scaleLastPortList().

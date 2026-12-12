@@ -4,6 +4,46 @@ const net    = require("net");
 const os     = require("os");
 const http   = require("http");
 const { Server: SocketIOServer } = require("socket.io");
+const { createPrinterDirectory, isUnreachableError } = require("./printerDirectory");
+
+// ── Printer directory: finds network printers again after a DHCP IP change ──
+// Lazily created (needs app userData path). See electron/printerDirectory.js.
+let _printerDir = null;
+function printerDir() {
+  if (!_printerDir) {
+    _printerDir = createPrinterDirectory({
+      file: path.join(app.getPath("userData"), "printer-directory.json"),
+    });
+  }
+  return _printerDir;
+}
+
+/**
+ * Send to a network printer at `ip`, following known IP moves. If the printer
+ * is unreachable and we know its MAC, search the network for its new IP and
+ * retry once. `sendFn(ip)` → Promise<{ ok, error? }>.
+ * Result may carry { movedFrom, movedTo } when the printer was found elsewhere.
+ */
+async function sendToNetworkPrinter(ip, sendFn) {
+  const dir     = printerDir();
+  const asked   = String(ip || "").trim();
+  const current = dir.resolve(asked);
+
+  let result = await sendFn(current);
+  if (result.ok) {
+    dir.learn(current);   // fire-and-forget: remember MAC for next time
+    return current !== asked ? { ...result, movedFrom: asked, movedTo: current } : result;
+  }
+  if (!isUnreachableError(result.error)) return result;
+
+  const newIp = await dir.rediscover(current);
+  if (!newIp) return result;
+
+  console.log(`[printer] ${asked} unreachable — found same printer at ${newIp}`);
+  mainWindow?.webContents.send("printer:moved", { oldIp: asked, newIp });
+  const retry = await sendFn(newIp);
+  return retry.ok ? { ...retry, movedFrom: asked, movedTo: newIp } : retry;
+}
 
 // Auto-updater — only active in packaged builds (not dev mode)
 let autoUpdater = null;
@@ -412,6 +452,29 @@ function startLocalServer() {
             res.end(JSON.stringify({ ok: false, error: err.message }));
           }
         });
+        return;
+      }
+
+      // Printer IP lookup for Captain / Tablet (DHCP moved a printer).
+      // GET /printers/resolve?ip=OLD        → { ip }  (known move, instant)
+      // GET /printers/resolve?ip=OLD&find=1 → search network by MAC if needed
+      if (req.method === "GET" && req.url.startsWith("/printers/resolve")) {
+        const q     = new URL(req.url, "http://x").searchParams;
+        const asked = (q.get("ip") || "").trim();
+        const send  = (obj) => {
+          res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+          res.end(JSON.stringify(obj));
+        };
+        if (!asked) { send({ ip: "" }); return; }
+        const dir     = printerDir();
+        const current = dir.resolve(asked);
+        if (current !== asked || q.get("find") !== "1") { send({ ip: current }); return; }
+        pingPrinter(current).then(async (r) => {
+          if (r.ok) { send({ ip: current }); return; }
+          const newIp = await dir.rediscover(current);
+          if (newIp) mainWindow?.webContents.send("printer:moved", { oldIp: asked, newIp });
+          send({ ip: newIp || current });
+        }).catch(() => send({ ip: current }));
         return;
       }
 
@@ -1510,7 +1573,11 @@ async function buildEscPosFromHtml(html) {
 async function printViaEscPosTcp(html, ip, port = 9100) {
   const built = await buildEscPosFromHtml(html);
   if (!built.ok) return built;
+  return sendToNetworkPrinter(ip, (target) => sendRawTcp(built.buffer, target, port));
+}
 
+function sendRawTcp(buffer, ip, port = 9100) {
+  const built = { buffer };
   return new Promise((resolve) => {
     let done = false;
     function finish(result) { if (!done) { done = true; resolve(result); } }
@@ -1819,6 +1886,9 @@ ipcMain.handle("scan-printers", async () => {
 
   await Promise.all(probes);
 
+  // Remember each found printer's MAC so it can be re-found if its IP changes
+  for (const p of found) printerDir().learn(p.ip);
+
   // ── 2. USB / system printers ─────────────────────────────────────────────
   const { execSync } = require("child_process");
 
@@ -1927,15 +1997,22 @@ ipcMain.handle("scan-printers", async () => {
 // Returns: { reachable: boolean }
 ipcMain.handle("check-printer", async (_event, { ip, port = 9100 } = {}) => {
   if (!ip) return { reachable: false };
+  const r = await sendToNetworkPrinter(ip, (target) => pingPrinter(target, port));
+  return r.ok
+    ? { reachable: true, ...(r.movedTo ? { movedFrom: r.movedFrom, movedTo: r.movedTo } : {}) }
+    : { reachable: false };
+});
+
+function pingPrinter(ip, port = 9100) {
   return new Promise((resolve) => {
     const sock = new net.Socket();
     sock.setTimeout(1500);
-    sock.once("connect", () => { sock.destroy(); resolve({ reachable: true }); });
-    sock.once("timeout", () => { sock.destroy(); resolve({ reachable: false }); });
-    sock.once("error",   () => { sock.destroy(); resolve({ reachable: false }); });
+    sock.once("connect", () => { sock.destroy(); resolve({ ok: true }); });
+    sock.once("timeout", () => { sock.destroy(); resolve({ ok: false, error: "timeout" }); });
+    sock.once("error",   (e) => { sock.destroy(); resolve({ ok: false, error: e.message }); });
     sock.connect(port, ip);
   });
-});
+}
 
 // ── trigger-cash-drawer IPC ───────────────────────────────────────────────────
 // Sends the standard ESC/POS cash drawer open pulse to the configured printer.
@@ -1956,7 +2033,7 @@ ipcMain.handle("trigger-cash-drawer", async (_event, { printerIp, printerPort = 
 
   // ── Path 1: Network printer (IP:port 9100) ─────────────────────────────────
   if (printerIp && printerIp.trim()) {
-    return new Promise((resolve) => {
+    return sendToNetworkPrinter(printerIp, (target) => new Promise((resolve) => {
       const sock = new net.Socket();
       sock.setTimeout(3000);
       sock.once("connect", () => {
@@ -1973,8 +2050,8 @@ ipcMain.handle("trigger-cash-drawer", async (_event, { printerIp, printerPort = 
         sock.destroy();
         resolve({ ok: false, error: err.message });
       });
-      sock.connect(printerPort, printerIp.trim());
-    });
+      sock.connect(printerPort, target);
+    }));
   }
 
   // ── Path 2: Windows USB/parallel printer via silent print job ─────────────

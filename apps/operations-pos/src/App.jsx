@@ -25,6 +25,7 @@ import { CustomerFormModal }  from "./components/CustomerFormModal";
 import { PosSettingsModal }   from "./components/PosSettingsModal";
 import { WeightCaptureModal } from "./components/WeightCaptureModal";
 import { isScaleEnabled } from "./lib/weightScale";
+import { applyPrinterMove, printerNameForIp, replaceIpInAssignments } from "./lib/printerMoves";
 import { PastOrdersModal }    from "./components/PastOrdersModal";
 import { HeldOrdersModal, isHeldOrder } from "./components/HeldOrdersModal";
 import { LabelPrintModal }    from "./components/LabelPrintModal";
@@ -1918,6 +1919,18 @@ export function App() {
     });
     return cleanup;
   }, [outlet, branchConfig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Printer moved to a new IP (DHCP after power cut) — found automatically ─
+  useEffect(() => {
+    if (!window.electronAPI?.onPrinterMoved) return;
+    return window.electronAPI.onPrinterMoved(({ oldIp, newIp }) => {
+      const name = printerNameForIp(oldIp) || "Printer";
+      applyPrinterMove(oldIp, newIp);
+      const assign = lsGet("pos_devices_assignments", null);
+      if (assign) lsSet("pos_devices_assignments", replaceIpInAssignments(assign, oldIp, newIp));
+      showToast(`🖨️ ${name} moved to ${newIp} — fixed automatically`);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Barcode scanner listener ──────────────────────────────────────────────
   // USB/Bluetooth scanners act like a keyboard — they type the barcode very fast
