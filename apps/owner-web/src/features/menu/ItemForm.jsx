@@ -118,7 +118,7 @@ export function ItemForm({
           <label>
             Scale PLU
             <span style={{ fontWeight: 400, color: "#9ca3af", fontSize: 11, marginLeft: 4 }}>
-              5-digit code for weighing scale
+              5-digit code for weighing scale · price is per {draft.unit === "G" ? "gram" : "KG"}
             </span>
             <input
               type="number" min="1" step="1"

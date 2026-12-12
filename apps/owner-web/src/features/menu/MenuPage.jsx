@@ -484,7 +484,7 @@ export function MenuPage() {
       <tr>
         <td>${String(parseInt(i.scalePlu)).padStart(5, "0")}</td>
         <td>${i.name || i.itemName || ""}</td>
-        <td>₹${parseFloat(i.basePrice || i.price || 0).toFixed(2)}</td>
+        <td>₹${(parseFloat(i.basePrice || i.price || 0) * (i.unit === "G" ? 1000 : 1)).toFixed(2)}</td>
       </tr>`).join("");
     const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/>
 <style>
@@ -499,14 +499,14 @@ export function MenuPage() {
   .note{margin-top:20px;font-size:11px;color:#9ca3af;border-top:1px solid #e5e7eb;padding-top:12px}
 </style></head><body>
 <h2>⚖️ Scale Programming Reference</h2>
-<p class="sub">All prices are per 100 grams. Programme each PLU in the scale with the item name and price shown.</p>
+<p class="sub">All prices are per KG. Programme each PLU in the scale with the item name and price shown.</p>
 <table>
-  <thead><tr><th>PLU</th><th>Item Name</th><th>Price / 100g</th></tr></thead>
+  <thead><tr><th>PLU</th><th>Item Name</th><th>Price / KG</th></tr></thead>
   <tbody>${rows}</tbody>
 </table>
 <div class="note">
   Generated from Plato Owner Console.<br/>
-  If scale is unavailable: enter weight in grams ÷ 100 as quantity at the POS cashier (e.g. 1.5 kg = qty 15).
+  If scale is unavailable: enter the weight in KG as quantity at the POS cashier (e.g. 1.5 kg = qty 1.5; 250 g = qty 0.25).
 </div>
 </body></html>`;
     const w = window.open("", "_blank", "width=700,height=600");
