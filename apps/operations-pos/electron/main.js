@@ -33,11 +33,52 @@ function createWindow() {
 
   mainWindow.maximize();
 
+  setupSerialScaleAccess(mainWindow);
+
   // Load built web app
   mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
 
   mainWindow.on("closed", () => { mainWindow = null; });
 }
+
+// ── Weighing scale (Web Serial) ─────────────────────────────────────────────
+// The renderer reads the scale with the Chromium Web Serial API (no native
+// module). Electron shows no port picker, so we choose the port here:
+//   mode "list"   → remember the port list, select nothing (renderer gets it via IPC)
+//   mode "select" → pick the port whose portName (e.g. "COM3") was requested
+let scalePortMode   = "select";
+let scalePortWanted = "";
+let scaleLastPorts  = [];
+
+function setupSerialScaleAccess(win) {
+  const ses = win.webContents.session;
+
+  ses.on("select-serial-port", (event, portList, _wc, callback) => {
+    event.preventDefault();
+    scaleLastPorts = (portList || []).map((p) => ({
+      portId:      p.portId,
+      portName:    p.portName || "",
+      displayName: p.displayName || p.portName || "Serial port",
+      vendorId:    p.vendorId || "",
+      productId:   p.productId || "",
+    }));
+    if (scalePortMode === "list") { callback(""); return; }
+    const match = (portList || []).find((p) => p.portName === scalePortWanted);
+    callback(match ? match.portId : "");
+  });
+
+  // Allow serial access for our own window. Everything else keeps Electron's
+  // default (granted) behaviour, which is what the POS relied on before.
+  ses.setPermissionCheckHandler(() => true);
+  ses.setDevicePermissionHandler((details) => details.deviceType === "serial");
+}
+
+ipcMain.handle("scale:set-port-mode", (_e, { mode, portName } = {}) => {
+  scalePortMode   = mode === "list" ? "list" : "select";
+  scalePortWanted = String(portName || "");
+  return { ok: true };
+});
+ipcMain.handle("scale:last-port-list", () => scaleLastPorts);
 
 function setupAutoUpdater() {
   if (!autoUpdater) return;

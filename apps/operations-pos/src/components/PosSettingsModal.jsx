@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ScaleSettings } from "./ScaleSettings";
 import { api } from "../lib/api";
 import { printKOT, loadPrinters } from "../lib/kotPrint";
 import { getPrintLog, clearPrintLog } from "../lib/posPrintQueue";
@@ -1435,7 +1436,7 @@ export function PosSettingsModal({ cashierName, activeShift, onClose }) {
           {tab === "Tables"    && <TablesTab />}
           {tab === "Cashier"   && <CashierTab cashierName={cashierName} activeShift={activeShift} />}
           {tab === "Display"   && <DisplayTab />}
-          {tab === "Devices"   && <DevicesTab />}
+          {tab === "Devices"   && <><DevicesTab /><div style={{ height: 24 }} /><ScaleSettings /></>}
           {tab === "Security"  && <SecurityTab />}
         </div>
 
